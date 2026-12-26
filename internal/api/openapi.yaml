@@ -5,147 +5,406 @@ info:
   description: >
     HF propagation prediction, external spot aggregation, Radar-style live band map,
     and Append-ready on-prem SDR ingest API.
+  license:
+    name: Apache 2.0
+    url: https://www.apache.org/licenses/LICENSE-2.0.html
+  contact:
+    name: hf-pulse maintainers
+    url: https://github.com/sh0jitmy/hf-pulse
 servers:
   - url: http://localhost:8080
+    description: Local development server
+tags:
+  - name: System
+    description: Service health and operational metadata endpoints.
+  - name: Map
+    description: Radar map LOD paths and receiver node endpoints.
+  - name: Propagation
+    description: HF propagation prediction, space weather, and transmission status endpoints.
+  - name: Ingest
+    description: Authenticated on-prem SDR ingest and opt-in WebSDR verification endpoints.
+security:
+  - BearerAuth: []
 paths:
   /v1/healthz:
     get:
+      tags: [System]
       summary: Health check
+      description: Returns liveness status and version metadata for the hf-pulse API service.
       operationId: getHealthz
+      security: []
       responses:
         "200":
           description: Service is healthy
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/HealthStatus"
   /v1/map/paths:
     get:
+      tags: [Map]
       summary: LOD-aggregated radar map paths
+      description: Returns LOD-aggregated great-circle paths, grid density, degraded flag, and source ages.
       operationId: getMapPaths
+      security: []
       parameters:
         - name: band
           in: query
+          description: HF band filter (e.g. 20m, 40m).
           schema: { type: string }
         - name: mode
           in: query
+          description: Operating mode filter (e.g. FT8, CW, WSPR).
           schema: { type: string }
         - name: window
           in: query
+          description: Time window for spot aggregation.
           schema: { type: string, enum: ["5m", "15m", "60m", "24h"], default: "15m" }
         - name: zoom
           in: query
+          description: Map zoom level controlling LOD element cap.
           schema: { type: integer, default: 3 }
         - name: bbox
           in: query
-          description: "minLon,minLat,maxLon,maxLat"
+          description: Geographic bounding box formatted as minLon,minLat,maxLon,maxLat.
           schema: { type: string }
         - name: max_elements
           in: query
+          description: Maximum number of path elements returned (hard cap 1000).
           schema: { type: integer, maximum: 1000 }
       responses:
         "200":
-          description: Aggregated paths with degraded/source_ages metadata
+          description: Aggregated paths with degraded and source_ages metadata
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PathsResponse"
+        "400":
+          description: Invalid query parameter
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ProblemDetails"
   /v1/map/nodes:
     get:
-      summary: Receiver nodes (SDR / WebSDR / Spotter)
+      tags: [Map]
+      summary: Receiver nodes
+      description: Returns receiver nodes (SDR, WebSDR, spotters) with liveness and telemetry metadata.
       operationId: getMapNodes
+      security: []
       parameters:
         - name: bbox
           in: query
+          description: Geographic bounding box formatted as minLon,minLat,maxLon,maxLat.
           schema: { type: string }
         - name: source_type
           in: query
+          description: Filter nodes by source type.
           schema: { type: string, enum: ["spot", "sdr", "websdr", "local_presence"] }
       responses:
         "200":
           description: Node list with liveness and metadata
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/NodesResponse"
+        "400":
+          description: Invalid query parameter
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ProblemDetails"
   /v1/predict:
     get:
-      summary: HF band propagation prediction (source_type=model)
+      tags: [Propagation]
+      summary: HF band propagation prediction
+      description: Computes band-by-band SNR, MUF/LUF, confidence, and multipath delay estimates (source_type=model).
       operationId: getPredict
+      security: []
       parameters:
         - name: tx_grid
           in: query
+          description: Transmitter 4- or 6-character Maidenhead grid locator.
           schema: { type: string }
         - name: rx_grid
           in: query
+          description: Receiver 4- or 6-character Maidenhead grid locator.
           schema: { type: string }
         - name: tx_lat
           in: query
+          description: Transmitter latitude in degrees.
           schema: { type: number }
         - name: tx_lon
           in: query
+          description: Transmitter longitude in degrees.
           schema: { type: number }
         - name: rx_lat
           in: query
+          description: Receiver latitude in degrees.
           schema: { type: number }
         - name: rx_lon
           in: query
+          description: Receiver longitude in degrees.
           schema: { type: number }
         - name: power_w
           in: query
+          description: Transmitter power in watts.
           schema: { type: number, default: 100 }
         - name: antenna
           in: query
+          description: Antenna type (dipole, yagi, vertical, efhw).
           schema: { type: string, default: "dipole" }
         - name: time
           in: query
+          description: Evaluation timestamp in RFC3339 format.
           schema: { type: string, format: date-time }
       responses:
         "200":
-          description: Band-by-band SNR, MUF/LUF, confidence, multipath delay
+          description: Band-by-band propagation prediction
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PredictionResponse"
+        "400":
+          description: Invalid prediction parameters
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ProblemDetails"
   /v1/status:
     get:
-      summary: On-demand transmission status separating facts from model estimates
+      tags: [Propagation]
+      summary: On-demand transmission status
+      description: Returns transmission activity separating observed facts from model estimates with coalesced caching.
       operationId: getStatus
+      security: []
       parameters:
         - name: callsign
           in: query
+          description: Callsign to query.
           schema: { type: string }
         - name: freq_khz
           in: query
+          description: Frequency in kHz.
           schema: { type: number }
         - name: band
           in: query
+          description: HF band filter.
           schema: { type: string }
         - name: window
           in: query
+          description: Observation lookback window.
           schema: { type: string, enum: ["5m", "15m", "60m", "24h"], default: "15m" }
         - name: tx_grid
           in: query
+          description: Optional transmitter grid for model estimate comparison.
           schema: { type: string }
         - name: rx_grid
           in: query
+          description: Optional receiver grid for model estimate comparison.
           schema: { type: string }
       responses:
         "200":
           description: Separated facts and optional model estimate
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/StatusResponse"
+        "400":
+          description: Invalid status query
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ProblemDetails"
   /v1/space-weather:
     get:
+      tags: [Propagation]
       summary: Latest solar and geomagnetic indices
+      description: Returns latest SFI, SSN, K-index, A-index, and storm alert with staleness flag.
       operationId: getSpaceWeather
+      security: []
       responses:
         "200":
           description: Space weather snapshot with stale flag
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SpaceWeatherResponse"
   /v1/ingest/sdr:
     post:
-      summary: Authenticated ingest endpoint for cmd/sdr-agent (mTLS or Bearer token)
+      tags: [Ingest]
+      summary: Authenticated SDR agent ingest
+      description: Accepts SDR observations, Local Presence detections, and node heartbeats over mTLS or Bearer token.
       operationId: postIngestSDR
+      security:
+        - BearerAuth: []
       responses:
         "200":
           description: Accepted and deduplicated counts
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SDRPushResult"
+        "400":
+          description: Invalid SDR payload
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ProblemDetails"
         "401":
           description: Unauthorized
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ProblemDetails"
   /v1/websdr/check:
     post:
-      summary: Opt-in single on-demand WebSDR check (disabled by default)
+      tags: [Ingest]
+      summary: Opt-in single on-demand WebSDR check
+      description: Executes a single on-demand WebSDR verification when opt-in is explicitly enabled.
       operationId: postWebSDRCheck
+      security: []
       responses:
         "200":
-          description: WebSDR observation
+          description: WebSDR observation result
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/WebSDRCheckResponse"
         "403":
-          description: WebSDR opt-in disabled
+          description: WebSDR opt-in is disabled
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ProblemDetails"
   /v1/events:
     get:
-      summary: Server-Sent Events stream for live radar updates
+      tags: [Map]
+      summary: Live radar Server-Sent Events stream
+      description: Streams real-time radar update events and periodic heartbeats over text/event-stream.
       operationId: getEvents
+      security: []
       responses:
         "200":
-          description: text/event-stream
+          description: Server-Sent Events stream
+          content:
+            text/event-stream:
+              schema:
+                type: string
+components:
+  securitySchemes:
+    BearerAuth:
+      type: http
+      scheme: bearer
+      description: Short-lived Bearer token with RBAC role (e.g. ingest:sdr) or verified mTLS client certificate.
+  schemas:
+    ProblemDetails:
+      type: object
+      description: RFC7807 Problem Details error payload.
+      required: [type, title, status, detail]
+      properties:
+        type:
+          type: string
+          example: about:blank
+        title:
+          type: string
+          example: Bad Request
+        status:
+          type: integer
+          example: 400
+        detail:
+          type: string
+          example: invalid query parameter
+    HealthStatus:
+      type: object
+      description: Service health status payload.
+      properties:
+        status:
+          type: string
+          example: ok
+        service:
+          type: string
+          example: hf-pulse
+        version:
+          type: string
+          example: 0.0.1
+    PathsResponse:
+      type: object
+      description: LOD-aggregated radar map paths response.
+      properties:
+        degraded:
+          type: boolean
+          example: false
+        generated_at:
+          type: string
+          format: date-time
+          example: "2026-12-26T10:00:00Z"
+        window:
+          type: string
+          example: 15m
+        zoom:
+          type: integer
+          example: 3
+    NodesResponse:
+      type: object
+      description: Receiver node list response.
+      properties:
+        degraded:
+          type: boolean
+          example: false
+        generated_at:
+          type: string
+          format: date-time
+          example: "2026-12-26T10:00:00Z"
+    PredictionResponse:
+      type: object
+      description: Band-by-band HF propagation prediction response.
+      properties:
+        degraded:
+          type: boolean
+          example: false
+        generated_at:
+          type: string
+          format: date-time
+          example: "2026-12-26T10:00:00Z"
+    StatusResponse:
+      type: object
+      description: On-demand transmission status separating facts from model estimates.
+      properties:
+        degraded:
+          type: boolean
+          example: false
+        window:
+          type: string
+          example: 15m
+    SpaceWeatherResponse:
+      type: object
+      description: Latest solar and geomagnetic indices response.
+      properties:
+        degraded:
+          type: boolean
+          example: false
+        generated_at:
+          type: string
+          format: date-time
+          example: "2026-12-26T10:00:00Z"
+    SDRPushResult:
+      type: object
+      description: Result summary for an authenticated SDR ingest batch.
+      properties:
+        accepted:
+          type: integer
+          example: 1
+        deduplicated:
+          type: integer
+          example: 0
+        clock_skew_suspect:
+          type: boolean
+          example: false
+    WebSDRCheckResponse:
+      type: object
+      description: Result of an opt-in single on-demand WebSDR check.
+      properties:
+        ref_url:
+          type: string
+          example: "http://websdr.ewi.utwente.nl:8901?tune=14074.0usb"

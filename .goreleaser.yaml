@@ -1,23 +1,23 @@
 version: 2
-project_name: go_sh0jitmy_template
+project_name: hf-pulse
 
 before:
   hooks:
     - go mod tidy
 
 builds:
-  - id: app
-    binary: app
-    main: ./cmd/app
+  - id: api
+    binary: hf-pulse-api
+    main: ./cmd/api
     env:
       - CGO_ENABLED=0
     flags:
       - -trimpath
     ldflags:
       - -s -w
-      - -X github.com/shjtmy/go_sh0jitmy_template/internal/version.Version={{.Version}}
-      - -X github.com/shjtmy/go_sh0jitmy_template/internal/version.Commit={{.Commit}}
-      - -X github.com/shjtmy/go_sh0jitmy_template/internal/version.Date={{.Date}}
+      - -X github.com/sh0jitmy/hf-pulse/internal/version.Version={{.Version}}
+      - -X github.com/sh0jitmy/hf-pulse/internal/version.Commit={{.Commit}}
+      - -X github.com/sh0jitmy/hf-pulse/internal/version.Date={{.Date}}
     goos:
       - linux
       - darwin
@@ -26,18 +26,38 @@ builds:
       - amd64
       - arm64
 
-  - id: web
-    binary: web
-    main: ./cmd/web
+  - id: ingestor
+    binary: hf-pulse-ingestor
+    main: ./cmd/ingestor
     env:
       - CGO_ENABLED=0
     flags:
       - -trimpath
     ldflags:
       - -s -w
-      - -X github.com/shjtmy/go_sh0jitmy_template/internal/version.Version={{.Version}}
-      - -X github.com/shjtmy/go_sh0jitmy_template/internal/version.Commit={{.Commit}}
-      - -X github.com/shjtmy/go_sh0jitmy_template/internal/version.Date={{.Date}}
+      - -X github.com/sh0jitmy/hf-pulse/internal/version.Version={{.Version}}
+      - -X github.com/sh0jitmy/hf-pulse/internal/version.Commit={{.Commit}}
+      - -X github.com/sh0jitmy/hf-pulse/internal/version.Date={{.Date}}
+    goos:
+      - linux
+      - darwin
+      - windows
+    goarch:
+      - amd64
+      - arm64
+
+  - id: sdr-agent
+    binary: hf-pulse-sdr-agent
+    main: ./cmd/sdr-agent
+    env:
+      - CGO_ENABLED=0
+    flags:
+      - -trimpath
+    ldflags:
+      - -s -w
+      - -X github.com/sh0jitmy/hf-pulse/internal/version.Version={{.Version}}
+      - -X github.com/sh0jitmy/hf-pulse/internal/version.Commit={{.Commit}}
+      - -X github.com/sh0jitmy/hf-pulse/internal/version.Date={{.Date}}
     goos:
       - linux
       - darwin
