@@ -50,18 +50,17 @@ openapi-lint:
 		exit 1; \
 	fi
 
-generate: openapi-lint
-	@echo "==> Generating code from schema..."
-	@go generate ./...
+generate:
+	@echo "==> No generated code required (PureGo stdlib + embedded UI)"
 
-fmt: generate
+fmt:
 	@echo "==> Formatting Go source files..."
 	@go fmt ./...
 	@if command -v golangci-lint >/dev/null 2>&1; then \
 		golangci-lint run --fix ./...; \
 	fi
 
-lint: generate
+lint:
 	@echo "==> Running golangci-lint..."
 	@golangci-lint run ./...
 
@@ -73,14 +72,15 @@ vulncheck:
 	@echo "==> Running govulncheck..."
 	@go run golang.org/x/vuln/cmd/govulncheck@latest ./...
 
-test: generate
+test:
 	@bash scripts/check_coverage.sh
 
-build: generate
-	@echo "==> Building binaries..."
+build:
+	@echo "==> Building hf-pulse PureGo binaries..."
 	@mkdir -p bin
-	@go build -v -o bin/app ./cmd/app
-	@go build -v -o bin/web ./cmd/web
+	@CGO_ENABLED=0 go build -v -o bin/api ./cmd/api
+	@CGO_ENABLED=0 go build -v -o bin/ingestor ./cmd/ingestor
+	@CGO_ENABLED=0 go build -v -o bin/sdr-agent ./cmd/sdr-agent
 
 run: build
 	@echo "==> Starting local standalone servers..."

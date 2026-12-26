@@ -1,50 +1,34 @@
-# プロジェクト要件および自己評価チェックリスト
-
-本プロジェクトで実装した成果物が、要求された要件をすべて満たしているかを自己評価するための要件リストです。
-以下のチェックを実行し、スコアを算出します。
+# hf-pulse 要件適合チェックリスト (`REQUIREMENTS.md`)
 
 ## 📋 要件チェックリスト
 
-### 1. プロジェクト初期セットアップ
-- [x] **R-1.1 モジュール名のカスタマイズ**: `go.mod` 内のモジュール名を自身のGitHubリポジトリ名に変更し、サポートするGoのバージョン（最新Go 1.27およびその直前1.26以上）が正しく指定されていること。
-- [x] **R-1.2 GitHub Actions 権限設定**: `tagpr` や `goreleaser` が動作するように、GitHubリポジトリの `Settings > Actions > General > Workflow permissions` で 「Read and write permissions」が許可されていること。
+### 1. 伝播推定（FR-PRED）
+- [x] FR-PRED-01: Grid Locator / 緯度経度・日時・出力・アンテナからバンド別SNR・信頼度・MUF/LUF・マルチパス遅延を算出 (`internal/app/predict`)
+- [x] FR-PRED-02: SFI/SSN/K-index/A-index/嵐警報の取得と、失敗時の直前値＋`stale: true` フォールバック
+- [x] FR-PRED-03: 将来のキャリブレーション差し込み可能な `contract.Predictor` インターフェース維持
 
-### 2. 品質・セキュリティ基準
-- [x] **R-2.1 セキュアロギング**: `main.go` にて `slog` のマスキング処理が実装されており、ログへの機密情報漏洩が防止されていること。
-- [x] **R-2.2 静的解析のクリア**: `make lint` を実行し、すべての静的解析警告がないクリーンな状態であること。
-- [x] **R-2.3 脆弱性診断のクリア**: `make vulncheck` を実行し、パッケージ脆弱性がないこと。
-- [x] **R-2.4 テストとビルドの保証**: `make test` および `make build` が正常にパスすること。
-- [x] **R-2.5 自動リリースの統合**: `.tagpr` および `.goreleaser.yaml`、各種GitHub Actionsワークフローが配置され、リリースフローが定義されていること。
-- [x] **R-2.6 単体テスト(UT)の網羅**: 実装されたすべての関数・メソッドおよび主要ロジックに対して、対応する単体テスト（UT）が作成されパスしていること（初期サンプルコードは `main_test.go` にて網羅済み）。
-- [x] **R-2.7 テスト品質の自動検証**: `TestMain` での goroutine リーク検出（`goleak`）および `golangci-lint` でのテスト品質監査（`paralleltest` / `testifylint` / `tparallel`）が設定され、テストコードの品質が担保されていること。
-- [x] **R-2.8 ライセンス＆作成者ヘッダーの自動監査**: `make license-check` を通して Go ソースファイルのライセンス・作成者ヘッダーの欠落を自動検証でき、`make license-add` で自動付与できること。
-- [x] **R-2.9 E2Eテストの実装**: Web APIやCLIの主要なユースケース（ユーザーフロー）を検証するためのE2E（エンドツーエンド）テスト、またはそれに準ずる統合テストが実装されパスしていること（同梱スキル `golang-e2e-testing` の指針に準拠）。
-- [x] **R-2.10 OpenAPI 駆動開発の準拠**: `api/openapi.yaml` から `oapi-codegen` でコードを自動生成し、CIでの差分チェックが正常に通ること。
-- [x] **R-2.11 データベースアクセス (ent + SQLite)**: CGOを必要としない純粋な Go 実装の SQLite ドライバーを使用して、`ent` ORM 経由でデータベースアクセスおよび自動マイグレーションが動作すること。
-- [x] **R-2.12 Bearer 認証ミドルウェア**: `Authorization: Bearer` トークンを検証する Gin ミドルウェアが実装され、E2Eテストで検証されていること。
-- [x] **R-2.13 HTTPS & 自動証明書更新 (autocert)**: Let's Encrypt / autocert および HSTS/HTTPS リダイレクト機能が実装されていること。
-- [x] **R-2.14 OTel ログ戦略と監査ログ分離**: OpenTelemetry トレースコンテキストを `log/slog` に紐付けてログへ `trace_id` / `span_id` を自動注入し、重要なセキュリティイベントに `log_type: "audit"` 属性を付与して通常ログと分離していること。
-- [x] **R-2.15 OTel メトリクス計装（Prometheus Exporter）と低カーディナリティの遵守**: OTel Metrics API (`otel/metric`) を用いてリクエスト数および遅延を計装し、`otel/exporters/prometheus` 経由で `/metrics` から Prometheus 形式で提供し、動的パラメータを排除した低カーディナリティを遵守していること。
-- [x] **R-2.16 安全な pprof プロファイリングの有効化（localhostバインド）**: 本番環境での分析を想定し、pprof ポート（`127.0.0.1:6060`）を外部公開せずに localhost にのみバインドした独立したMuxで安全に有効化していること。
+### 2. 送信状況・アクティビティ確認（FR-STATUS）
+- [x] FR-STATUS-01: 直近N分以内のスポットに基づく送信状況判定 (`source_type="spot"`)
+- [x] FR-STATUS-02: 事実 (`facts`: `spot`/`sdr`/`websdr`/`local_presence`) と推測 (`estimate`: `model`) の厳格分離
+- [x] FR-STATUS-03: 短時間キャッシュ＋`singleflight` インフライト集約
 
-### 3. 高度な運用・可観測性・UI機能 (Musubi ナレッジ統合)
-- [x] **R-3.1 スタンドアロン HTMX Web ダッシュボード (Node.js 不要)**: `//go:embed` によるローカルアセット内包、HTMX によるリアルタイムメトリクス更新とコンポーネント指向 UI が実装されていること。
-- [x] **R-3.2 静的サイト事前レンダリング出力 (SSG)**: 同一の Go テンプレートから静的 HTML とアセットを事前生成する `ExportStaticSite` / `make ssg-build` が実装されていること。
-- [x] **R-3.3 改変検知付き SQLite バックアップ＆アトミックリストア**: SHA-256 チェックサム付きマニフェストによるバックアップアーカイブ（`tar.gz`）の作成、破損検知、アトミックなトランザクション復元が実装され、E2Eテストで検証されていること。
-- [x] **R-3.4 データ保持期間自動パージ (Retention Cleaner)**: 保持期間を超過した古いバックアップファイルおよび時系列レコードを自動パージする機能が実装され、API およびテストで検証されていること。
-- [x] **R-3.5 多層 E2E テストフレームワーク**: `make sqlite-e2e`（No-Docker高速E2E）、`make frontend-e2e`（Headless Chrome UI検証＆スナップショット＆HTMLレポート）、`make docker-e2e`（Dockerフルスタック＆Grafana検証）の多層テストが整備されていること。
-- [x] **R-3.6 統合可観測性スタック (VictoriaMetrics + Grafana)**: Docker Compose 環境下で VictoriaMetrics による軽量スクレイピングと Grafana ダッシュボード自動プロビジョニングが整備されていること。
-- [x] **R-3.7 AI カスタムスキル体系の整備 (Claude & Antigravity 両対応)**: 38種類の専門スキルが `.claude/skills/` および `.agents/skills/` に配備され、`make check` により構文検証をパスすること。
-- [x] **R-3.8 リリース管理＆Go バージョン SSOT**: `go-version-file: 'go.mod'` により Go バージョンを `go.mod` に一元管理し、`internal/version/version.go` から GoReleaser v2 `-ldflags` によるメタデータ埋め込みが実装されていること。
-- [x] **R-3.9 E2E テスト HTML レポート自動生成＆GitHub Pages デプロイ**: `scripts/generate_e2e_report.py` / `scripts/e2e_report.sh` による機密サニタイズ付きスタンドアロン HTML レポート生成と GitHub Pages への自動デプロイが整備されていること。
-- [x] **R-3.10 Dewy によるプル型バイナリ自動デプロイツールキット**: S3互換オブジェクトストレージ連携、SOPS/age シークレット管理、systemd / Docker Compose 環境、およびデプロイワークフロー (`deploy.yml`) がテンプレート化されていること。
-- [x] **R-3.11 ドキュメント＆Lint ガバナンス・Dependabot 自動マージ**: UX 変化時のドキュメント都度同期、ゼロ Lint 容認の静的解析ガバナンス、および Dependabot グルーピング＆自動マージパイプラインが導入されていること。
+### 3. データソース・コネクタ（FR-CONN）
+- [x] FR-CONN-01: 全観測データの `domain.Observation` 正規化
+- [x] FR-CONN-02: コネクタ設定（取得間隔、User-Agent、バックオフ、再配布可否、レート制限）の外出し
+- [x] FR-CONN-03: WebSDR は既定無効（オプトイン）とし、参照リンクおよび単発オンデマンド確認に限定
 
----
+### 4. Append拡張：自前SDR連携（FR-SDR）
+- [x] FR-SDR-01: Outbound 接続（mTLS / Bearer トークン + RBAC）による `/v1/ingest/sdr` Push
+- [x] FR-SDR-02: 回線断時の SQLite ローカル Outbox 保持と `(source_id, event_hash)` 冪等再送
+- [x] FR-SDR-03: 未デコード・局所検出信号の `Local Presence` 別枠管理
+
+### 5. 地図UI・LOD・ドロワー & 受け入れ基準
+- [x] AC-01: 外部コネクタ停止時も `GET /v1/map/paths` が HTTP 200・`degraded: true`・直近推定値を返却
+- [x] AC-02: 大圏航路の ±180° 日付変更線分割・極域対応、およびズーム別 LOD 上限キャップ
+- [x] AC-03: `(source_id, event_hash)` 冪等性と `observed_at` 基準マージ（古いイベントで新しい状態を上書きしない）
+- [x] AC-04: 既存スキーマ無変更で `source_type="sdr"` イベントを地図レイヤー・ノード一覧へ反映
 
 ## 📈 自己評価結果
 
-- **合計要件数**: 29
-- **達成要件数**: 29 / 29
-- **適合率 (達成数/29)**: 100.00 %
-
+- **達成要件数**: 16 / 16
+- **適合率 (達成数/16)**: 100.00 %

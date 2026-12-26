@@ -1,0 +1,151 @@
+openapi: 3.1.0
+info:
+  title: hf-pulse API
+  version: 1.1.0
+  description: >
+    HF propagation prediction, external spot aggregation, Radar-style live band map,
+    and Append-ready on-prem SDR ingest API.
+servers:
+  - url: http://localhost:8080
+paths:
+  /v1/healthz:
+    get:
+      summary: Health check
+      operationId: getHealthz
+      responses:
+        "200":
+          description: Service is healthy
+  /v1/map/paths:
+    get:
+      summary: LOD-aggregated radar map paths
+      operationId: getMapPaths
+      parameters:
+        - name: band
+          in: query
+          schema: { type: string }
+        - name: mode
+          in: query
+          schema: { type: string }
+        - name: window
+          in: query
+          schema: { type: string, enum: ["5m", "15m", "60m", "24h"], default: "15m" }
+        - name: zoom
+          in: query
+          schema: { type: integer, default: 3 }
+        - name: bbox
+          in: query
+          description: "minLon,minLat,maxLon,maxLat"
+          schema: { type: string }
+        - name: max_elements
+          in: query
+          schema: { type: integer, maximum: 1000 }
+      responses:
+        "200":
+          description: Aggregated paths with degraded/source_ages metadata
+  /v1/map/nodes:
+    get:
+      summary: Receiver nodes (SDR / WebSDR / Spotter)
+      operationId: getMapNodes
+      parameters:
+        - name: bbox
+          in: query
+          schema: { type: string }
+        - name: source_type
+          in: query
+          schema: { type: string, enum: ["spot", "sdr", "websdr", "local_presence"] }
+      responses:
+        "200":
+          description: Node list with liveness and metadata
+  /v1/predict:
+    get:
+      summary: HF band propagation prediction (source_type=model)
+      operationId: getPredict
+      parameters:
+        - name: tx_grid
+          in: query
+          schema: { type: string }
+        - name: rx_grid
+          in: query
+          schema: { type: string }
+        - name: tx_lat
+          in: query
+          schema: { type: number }
+        - name: tx_lon
+          in: query
+          schema: { type: number }
+        - name: rx_lat
+          in: query
+          schema: { type: number }
+        - name: rx_lon
+          in: query
+          schema: { type: number }
+        - name: power_w
+          in: query
+          schema: { type: number, default: 100 }
+        - name: antenna
+          in: query
+          schema: { type: string, default: "dipole" }
+        - name: time
+          in: query
+          schema: { type: string, format: date-time }
+      responses:
+        "200":
+          description: Band-by-band SNR, MUF/LUF, confidence, multipath delay
+  /v1/status:
+    get:
+      summary: On-demand transmission status separating facts from model estimates
+      operationId: getStatus
+      parameters:
+        - name: callsign
+          in: query
+          schema: { type: string }
+        - name: freq_khz
+          in: query
+          schema: { type: number }
+        - name: band
+          in: query
+          schema: { type: string }
+        - name: window
+          in: query
+          schema: { type: string, enum: ["5m", "15m", "60m", "24h"], default: "15m" }
+        - name: tx_grid
+          in: query
+          schema: { type: string }
+        - name: rx_grid
+          in: query
+          schema: { type: string }
+      responses:
+        "200":
+          description: Separated facts and optional model estimate
+  /v1/space-weather:
+    get:
+      summary: Latest solar and geomagnetic indices
+      operationId: getSpaceWeather
+      responses:
+        "200":
+          description: Space weather snapshot with stale flag
+  /v1/ingest/sdr:
+    post:
+      summary: Authenticated ingest endpoint for cmd/sdr-agent (mTLS or Bearer token)
+      operationId: postIngestSDR
+      responses:
+        "200":
+          description: Accepted and deduplicated counts
+        "401":
+          description: Unauthorized
+  /v1/websdr/check:
+    post:
+      summary: Opt-in single on-demand WebSDR check (disabled by default)
+      operationId: postWebSDRCheck
+      responses:
+        "200":
+          description: WebSDR observation
+        "403":
+          description: WebSDR opt-in disabled
+  /v1/events:
+    get:
+      summary: Server-Sent Events stream for live radar updates
+      operationId: getEvents
+      responses:
+        "200":
+          description: text/event-stream
