@@ -22,12 +22,64 @@ import (
 	"strings"
 )
 
-const earthRadiusKM = 6371.0
+const (
+	earthRadiusKM = 6371.0
+
+	// Maidenhead Grid Locator lengths (field+square = 4 chars, +subsquare = 6 chars).
+	Grid4Length = 4
+	Grid6Length = 6
+
+	// Maidenhead coordinate system spans and offsets (degrees).
+	maidenheadLonOffset      = 180.0
+	maidenheadLatOffset      = 90.0
+	maidenheadFieldLonDeg    = 20.0
+	maidenheadFieldLatDeg    = 10.0
+	maidenheadSquareLonDeg   = 2.0
+	maidenheadSquareLatDeg   = 1.0
+	maidenheadSubDivisions   = 24.0
+	maidenheadSubLonPerDeg   = 12.0 // 24 subsquares / 2 deg
+	maidenheadSubLatPerDeg   = 24.0 // 24 subsquares / 1 deg
+	maidenheadHalfSquareLon  = maidenheadSquareLonDeg / 2.0
+	maidenheadHalfSquareLat  = maidenheadSquareLatDeg / 2.0
+	maidenheadSubLonDeg      = maidenheadSquareLonDeg / maidenheadSubDivisions
+	maidenheadSubLatDeg      = maidenheadSquareLatDeg / maidenheadSubDivisions
+	maidenheadHalfSubLonDeg  = maidenheadSubLonDeg / 2.0
+	maidenheadHalfSubLatDeg  = maidenheadSubLatDeg / 2.0
+	maidenheadMaxFieldIndex  = 17
+	maidenheadMaxSquareIndex = 9
+	maidenheadMaxSubIndex    = 23
+
+	// WGS84 coordinate bounds and clamping margins.
+	minLatitudeDeg   = -90.0
+	maxLatitudeDeg   = 90.0
+	clampLatitudeDeg = 89.9999
+	minLongitudeDeg  = -180.0
+	maxLongitudeDeg  = 180.0
+	clampMaxLonDeg   = 179.9999
+	fullCircleDeg    = 360.0
+	halfCircleDeg    = 180.0
+
+	// Great-circle interpolation constraints and precision.
+	minArcSteps      = 2
+	maxArcSteps      = 128
+	slerpEpsilon     = 1e-6
+	interpEpsilon    = 1e-9
+	coordRoundFactor = 1e4
+	midpointFraction = 0.5
+	degToRadFactor   = math.Pi / 180.0
+	radToDegFactor   = 180.0 / math.Pi
+
+	// Additional band definitions outside 80m-10m.
+	band160mMinKHz   = 1800.0
+	band160mMaxKHz   = 2000.0
+	band160mCenterMH = 1.9
+	defaultCenterMHz = 14.15
+)
 
 // NormalizeGrid validates and normalizes a 4- or 6-character Maidenhead grid locator.
 func NormalizeGrid(grid string) (string, error) {
 	g := strings.TrimSpace(grid)
-	if len(g) != 4 && len(g) != 6 {
+	if len(g) != Grid4Length && len(g) != Grid6Length {
 		return "", fmt.Errorf("invalid maidenhead grid length %d for %q", len(g), grid)
 	}
 	f0 := strings.ToUpper(g[0:1])[0]
@@ -38,7 +90,7 @@ func NormalizeGrid(grid string) (string, error) {
 	if g[2] < '0' || g[2] > '9' || g[3] < '0' || g[3] > '9' {
 		return "", fmt.Errorf("invalid maidenhead square in %q", grid)
 	}
-	if len(g) == 4 {
+	if len(g) == Grid4Length {
 		return string([]byte{f0, f1, g[2], g[3]}), nil
 	}
 	s4 := strings.ToLower(g[4:5])[0]
@@ -53,12 +105,12 @@ func NormalizeGrid(grid string) (string, error) {
 func Grid4(grid string) string {
 	norm, err := NormalizeGrid(grid)
 	if err != nil {
-		if len(grid) >= 4 {
-			return strings.ToUpper(grid[:4])
+		if len(grid) >= Grid4Length {
+			return strings.ToUpper(grid[:Grid4Length])
 		}
 		return ""
 	}
-	return norm[:4]
+	return norm[:Grid4Length]
 }
 
 // GridToLatLon converts a 4- or 6-character Maidenhead grid locator to its center coordinates.
@@ -68,51 +120,51 @@ func GridToLatLon(grid string) (lat, lon float64, err error) {
 	if err != nil {
 		return 0, 0, err
 	}
-	lon = float64(g[0]-'A')*20.0 - 180.0
-	lat = float64(g[1]-'A')*10.0 - 90.0
-	lon += float64(g[2]-'0') * 2.0
-	lat += float64(g[3]-'0') * 1.0
+	lon = float64(g[0]-'A')*maidenheadFieldLonDeg - maidenheadLonOffset
+	lat = float64(g[1]-'A')*maidenheadFieldLatDeg - maidenheadLatOffset
+	lon += float64(g[2]-'0') * maidenheadSquareLonDeg
+	lat += float64(g[3]-'0') * maidenheadSquareLatDeg
 
-	if len(g) == 6 {
-		lon += float64(g[4]-'a')*(2.0/24.0) + (1.0 / 24.0)
-		lat += float64(g[5]-'a')*(1.0/24.0) + (0.5 / 24.0)
+	if len(g) == Grid6Length {
+		lon += float64(g[4]-'a')*maidenheadSubLonDeg + maidenheadHalfSubLonDeg
+		lat += float64(g[5]-'a')*maidenheadSubLatDeg + maidenheadHalfSubLatDeg
 	} else {
-		lon += 1.0
-		lat += 0.5
+		lon += maidenheadHalfSquareLon
+		lat += maidenheadHalfSquareLat
 	}
 	return lat, lon, nil
 }
 
-// LatLonToGrid converts latitude/longitude to a 6-character (or 4-character when precision==4) Maidenhead locator.
+// LatLonToGrid converts latitude/longitude to a 6-character (or 4-character when precision==Grid4Length) Maidenhead locator.
 func LatLonToGrid(lat, lon float64, precision int) string {
-	lat = math.Max(-89.9999, math.Min(89.9999, lat))
+	lat = math.Max(-clampLatitudeDeg, math.Min(clampLatitudeDeg, lat))
 	lon = normalizeLon(lon)
-	if lon >= 180.0 {
-		lon = 179.9999
+	if lon >= maxLongitudeDeg {
+		lon = clampMaxLonDeg
 	}
 
-	adjLon := lon + 180.0
-	adjLat := lat + 90.0
+	adjLon := lon + maidenheadLonOffset
+	adjLat := lat + maidenheadLatOffset
 
-	fieldLon := int(adjLon / 20.0)
-	fieldLat := int(adjLat / 10.0)
-	remLon := adjLon - float64(fieldLon)*20.0
-	remLat := adjLat - float64(fieldLat)*10.0
+	fieldLon := int(adjLon / maidenheadFieldLonDeg)
+	fieldLat := int(adjLat / maidenheadFieldLatDeg)
+	remLon := adjLon - float64(fieldLon)*maidenheadFieldLonDeg
+	remLat := adjLat - float64(fieldLat)*maidenheadFieldLatDeg
 
-	sqLon := int(remLon / 2.0)
-	sqLat := int(remLat / 1.0)
-	remLon -= float64(sqLon) * 2.0
-	remLat -= float64(sqLat) * 1.0
+	sqLon := int(remLon / maidenheadSquareLonDeg)
+	sqLat := int(remLat / maidenheadSquareLatDeg)
+	remLon -= float64(sqLon) * maidenheadSquareLonDeg
+	remLat -= float64(sqLat) * maidenheadSquareLatDeg
 
 	const (
 		fieldChars = "ABCDEFGHIJKLMNOPQR"
 		digitChars = "0123456789"
 		subChars   = "abcdefghijklmnopqrstuvwx"
 	)
-	fieldLon = max(0, min(17, fieldLon))
-	fieldLat = max(0, min(17, fieldLat))
-	sqLon = max(0, min(9, sqLon))
-	sqLat = max(0, min(9, sqLat))
+	fieldLon = max(0, min(maidenheadMaxFieldIndex, fieldLon))
+	fieldLat = max(0, min(maidenheadMaxFieldIndex, fieldLat))
+	sqLon = max(0, min(maidenheadMaxSquareIndex, sqLon))
+	sqLat = max(0, min(maidenheadMaxSquareIndex, sqLat))
 
 	out := []byte{
 		fieldChars[fieldLon],
@@ -120,12 +172,12 @@ func LatLonToGrid(lat, lon float64, precision int) string {
 		digitChars[sqLon],
 		digitChars[sqLat],
 	}
-	if precision == 4 {
+	if precision == Grid4Length {
 		return string(out)
 	}
 
-	subLon := max(0, min(23, int(remLon*12.0)))
-	subLat := max(0, min(23, int(remLat*24.0)))
+	subLon := max(0, min(maidenheadMaxSubIndex, int(remLon*maidenheadSubLonPerDeg)))
+	subLat := max(0, min(maidenheadMaxSubIndex, int(remLat*maidenheadSubLatPerDeg)))
 	out = append(out, subChars[subLon], subChars[subLat])
 	return string(out)
 }
@@ -137,8 +189,9 @@ func DistanceKM(lat1, lon1, lat2, lon2 float64) float64 {
 	dPhi := deg2rad(lat2 - lat1)
 	dLambda := deg2rad(lon2 - lon1)
 
-	a := math.Sin(dPhi/2)*math.Sin(dPhi/2) +
-		math.Cos(phi1)*math.Cos(phi2)*math.Sin(dLambda/2)*math.Sin(dLambda/2)
+	sinHalfPhi := math.Sin(dPhi / 2)
+	sinHalfLam := math.Sin(dLambda / 2)
+	a := sinHalfPhi*sinHalfPhi + math.Cos(phi1)*math.Cos(phi2)*sinHalfLam*sinHalfLam
 	c := 2 * math.Atan2(math.Sqrt(a), math.Sqrt(math.Max(0, 1-a)))
 	return earthRadiusKM * c
 }
@@ -152,71 +205,58 @@ func BearingDeg(lat1, lon1, lat2, lon2 float64) float64 {
 	y := math.Sin(dLambda) * math.Cos(phi2)
 	x := math.Cos(phi1)*math.Sin(phi2) - math.Sin(phi1)*math.Cos(phi2)*math.Cos(dLambda)
 	brng := rad2deg(math.Atan2(y, x))
-	return math.Mod(brng+360.0, 360.0)
+	return math.Mod(brng+fullCircleDeg, fullCircleDeg)
 }
 
 // GreatCircleSegments computes subdivided great-circle arc points between two coordinates,
 // splitting cleanly at the antimeridian (±180°) and handling polar paths via 3D slerp so
 // rendering never produces horizontal screen-crossing artifacts (UI-MAP-02).
 func GreatCircleSegments(lat1, lon1, lat2, lon2 float64, steps int) [][]Point {
-	if steps < 2 {
-		steps = 2
-	}
-	if steps > 128 {
-		steps = 128
-	}
+	steps = max(minArcSteps, min(maxArcSteps, steps))
 
 	v1 := latLonToVec3(lat1, lon1)
 	v2 := latLonToVec3(lat2, lon2)
 
-	dot := v1[0]*v2[0] + v1[1]*v2[1] + v1[2]*v2[2]
-	if dot > 1.0 {
-		dot = 1.0
-	} else if dot < -1.0 {
-		dot = -1.0
-	}
+	dot := math.Max(-1.0, math.Min(1.0, v1[0]*v2[0]+v1[1]*v2[1]+v1[2]*v2[2]))
 	omega := math.Acos(dot)
 
 	raw := make([]Point, 0, steps+1)
 	for i := 0; i <= steps; i++ {
 		t := float64(i) / float64(steps)
-		var x, y, z float64
-		if omega < 1e-6 {
-			// Coincident or nearly coincident points: linear interpolation.
-			x = (1-t)*v1[0] + t*v2[0]
-			y = (1-t)*v1[1] + t*v2[1]
-			z = (1-t)*v1[2] + t*v2[2]
-		} else if math.Abs(math.Pi-omega) < 1e-6 {
-			// Antipodal points: pick an orthogonal axis through the north pole.
-			axis := [3]float64{-v1[1], v1[0], 0}
-			norm := math.Hypot(axis[0], axis[1])
-			if norm < 1e-6 {
-				axis = [3]float64{1, 0, 0}
-			} else {
-				axis[0] /= norm
-				axis[1] /= norm
-			}
-			angle := t * math.Pi
-			c, s := math.Cos(angle), math.Sin(angle)
-			x = c*v1[0] + s*axis[0]
-			y = c*v1[1] + s*axis[1]
-			z = c*v1[2] + s*axis[2]
-		} else {
-			sinOmega := math.Sin(omega)
-			w1 := math.Sin((1-t)*omega) / sinOmega
-			w2 := math.Sin(t*omega) / sinOmega
-			x = w1*v1[0] + w2*v2[0]
-			y = w1*v1[1] + w2*v2[1]
-			z = w1*v1[2] + w2*v2[2]
-		}
+		x, y, z := slerpVec3(v1, v2, omega, t)
 		lat, lon := vec3ToLatLon(x, y, z)
 		raw = append(raw, Point{
-			Lat: math.Round(lat*1e4) / 1e4,
-			Lon: math.Round(lon*1e4) / 1e4,
+			Lat: math.Round(lat*coordRoundFactor) / coordRoundFactor,
+			Lon: math.Round(lon*coordRoundFactor) / coordRoundFactor,
 		})
 	}
 
 	return splitAntimeridian(raw)
+}
+
+func slerpVec3(v1, v2 [3]float64, omega, t float64) (x, y, z float64) {
+	switch {
+	case omega < slerpEpsilon:
+		return (1-t)*v1[0] + t*v2[0], (1-t)*v1[1] + t*v2[1], (1-t)*v1[2] + t*v2[2]
+	case math.Abs(math.Pi-omega) < slerpEpsilon:
+		// Antipodal points: pick an orthogonal axis through the north pole.
+		axis := [3]float64{-v1[1], v1[0], 0}
+		norm := math.Hypot(axis[0], axis[1])
+		if norm < slerpEpsilon {
+			axis = [3]float64{1, 0, 0}
+		} else {
+			axis[0] /= norm
+			axis[1] /= norm
+		}
+		angle := t * math.Pi
+		c, s := math.Cos(angle), math.Sin(angle)
+		return c*v1[0] + s*axis[0], c*v1[1] + s*axis[1], c*v1[2] + s*axis[2]
+	default:
+		sinOmega := math.Sin(omega)
+		w1 := math.Sin((1-t)*omega) / sinOmega
+		w2 := math.Sin(t*omega) / sinOmega
+		return w1*v1[0] + w2*v2[0], w1*v1[1] + w2*v2[1], w1*v1[2] + w2*v2[2]
+	}
 }
 
 func splitAntimeridian(pts []Point) [][]Point {
@@ -231,28 +271,23 @@ func splitAntimeridian(pts []Point) [][]Point {
 		next := pts[i]
 		dlon := next.Lon - prev.Lon
 
-		if math.Abs(dlon) > 180.0 {
-			// Crossing ±180° antimeridian: compute exact crossing latitude and split segment.
-			var edgePrev, edgeNext float64
-			var unwrappedNextLon float64
-			if dlon > 180.0 {
-				// prev near -180, next near +180 (westbound across -180)
-				edgePrev = -180.0
-				edgeNext = 180.0
-				unwrappedNextLon = next.Lon - 360.0
+		if math.Abs(dlon) > halfCircleDeg {
+			var edgePrev, edgeNext, unwrappedNextLon float64
+			if dlon > halfCircleDeg {
+				edgePrev = minLongitudeDeg
+				edgeNext = maxLongitudeDeg
+				unwrappedNextLon = next.Lon - fullCircleDeg
 			} else {
-				// prev near +180, next near -180 (eastbound across +180)
-				edgePrev = 180.0
-				edgeNext = -180.0
-				unwrappedNextLon = next.Lon + 360.0
+				edgePrev = maxLongitudeDeg
+				edgeNext = minLongitudeDeg
+				unwrappedNextLon = next.Lon + fullCircleDeg
 			}
 			denom := unwrappedNextLon - prev.Lon
-			frac := 0.5
-			if math.Abs(denom) > 1e-9 {
-				frac = (edgePrev - prev.Lon) / denom
-				frac = math.Max(0, math.Min(1, frac))
+			frac := midpointFraction
+			if math.Abs(denom) > interpEpsilon {
+				frac = math.Max(0, math.Min(1, (edgePrev-prev.Lon)/denom))
 			}
-			crossLat := math.Round((prev.Lat+frac*(next.Lat-prev.Lat))*1e4) / 1e4
+			crossLat := math.Round((prev.Lat+frac*(next.Lat-prev.Lat))*coordRoundFactor) / coordRoundFactor
 
 			cur = append(cur, Point{Lat: crossLat, Lon: edgePrev})
 			segments = append(segments, cur)
@@ -292,17 +327,17 @@ func vec3ToLatLon(x, y, z float64) (lat, lon float64) {
 }
 
 func normalizeLon(lon float64) float64 {
-	for lon > 180.0 {
-		lon -= 360.0
+	for lon > maxLongitudeDeg {
+		lon -= fullCircleDeg
 	}
-	for lon < -180.0 {
-		lon += 360.0
+	for lon < minLongitudeDeg {
+		lon += fullCircleDeg
 	}
 	return lon
 }
 
-func deg2rad(d float64) float64 { return d * math.Pi / 180.0 }
-func rad2deg(r float64) float64 { return r * 180.0 / math.Pi }
+func deg2rad(d float64) float64 { return d * degToRadFactor }
+func rad2deg(r float64) float64 { return r * radToDegFactor }
 
 // HFBandSpec describes an amateur HF band.
 type HFBandSpec struct {
@@ -338,7 +373,7 @@ func FreqToBand(freqKHz float64) string {
 			return b.Name
 		}
 	}
-	if freqKHz >= 1800 && freqKHz <= 2000 {
+	if freqKHz >= band160mMinKHz && freqKHz <= band160mMaxKHz {
 		return "160m"
 	}
 	return "hf"
@@ -353,7 +388,7 @@ func BandCenterMHz(band string) float64 {
 		}
 	}
 	if bLower == "160m" {
-		return 1.9
+		return band160mCenterMH
 	}
-	return 14.15
+	return defaultCenterMHz
 }

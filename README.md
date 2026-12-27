@@ -27,7 +27,7 @@ hf-pulse/
 │   ├── storage/sqlite/      # PureGo SQLite (WAL + idempotent upserts + Outbox)
 │   ├── api/                 # openapi.yaml + REST/SSE handlers + embedded Radar UI (ui/index.html)
 │   └── platform/            # config, ratelimit, telemetry (slog/Prometheus/OTel), auth (mTLS/Bearer RBAC)
-└── deploy/                  # systemd units, Caddyfile, Litestream WAL replication
+└── deploy/                  # systemd units, Grafana/VictoriaMetrics, Dewy templates
 ```
 
 Dependency direction enforced by `golangci-lint` (`depguard`):

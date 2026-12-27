@@ -15,7 +15,7 @@
 // Author: sh0jitmy
 
 // Package domain defines core HF propagation and observation types and pure
-// geospatial calculations with zero external I/O dependencies.
+// geospatial/ionospheric calculations with zero external I/O dependencies.
 package domain
 
 import (
@@ -26,6 +26,30 @@ import (
 	"math"
 	"strings"
 	"time"
+)
+
+const (
+	// Observation defaults and clock-skew thresholds.
+	DefaultObservationTTLSec  = 900 // 15 minutes
+	DefaultSpaceWeatherTTLSec = 1800
+	defaultSpotConfidence     = 0.85
+	localPresenceConfidence   = 0.50
+	maxConfidence             = 1.0
+	freqHashRoundScale        = 10.0 // 0.1 kHz precision for idempotency hash
+	maxFutureClockSkew        = 2 * time.Minute
+	maxPastHeartbeatSkew      = 15 * time.Minute
+
+	// Conservative fallback space weather values (quiet mid-cycle baseline).
+	DefaultFallbackSFI    = 120.0
+	DefaultFallbackSSN    = 70.0
+	DefaultFallbackKIndex = 2.0
+	DefaultFallbackAIndex = 8.0
+
+	// Supported radar time window durations.
+	Window5m  = 5 * time.Minute
+	Window15m = 15 * time.Minute
+	Window60m = 60 * time.Minute
+	Window24h = 24 * time.Hour
 )
 
 // SourceType distinguishes factual observations from model predictions.
@@ -83,7 +107,7 @@ type Observation struct {
 func ComputeEventHash(sourceID, txCall, rxCall, txGrid, rxGrid, band, mode string, freqKHz float64, observedAt time.Time) string {
 	// Truncate observedAt to second precision so re-delivered events match deterministically.
 	ts := observedAt.UTC().Truncate(time.Second).Format(time.RFC3339)
-	freqRounded := math.Round(freqKHz*10) / 10
+	freqRounded := math.Round(freqKHz*freqHashRoundScale) / freqHashRoundScale
 	raw := fmt.Sprintf("%s|%s|%s|%s|%s|%s|%s|%.1f|%s",
 		strings.TrimSpace(sourceID),
 		strings.ToUpper(strings.TrimSpace(txCall)),
@@ -145,34 +169,35 @@ func (o *Observation) Normalize(now time.Time) error {
 	}
 	o.Band = strings.ToLower(strings.TrimSpace(o.Band))
 
+	// LocationZone uses the 4-character Maidenhead grid square (field + square, ~110x220 km)
+	// so observations can be spatially grouped without exposing precise station coordinates.
 	if o.LocationZone == "" {
 		switch {
-		case len(o.RXGrid) >= 4:
-			o.LocationZone = o.RXGrid[:4]
-		case len(o.TXGrid) >= 4:
-			o.LocationZone = o.TXGrid[:4]
+		case len(o.RXGrid) >= Grid4Length:
+			o.LocationZone = o.RXGrid[:Grid4Length]
+		case len(o.TXGrid) >= Grid4Length:
+			o.LocationZone = o.TXGrid[:Grid4Length]
 		default:
 			o.LocationZone = "GLOBAL"
 		}
 	}
 
 	if o.TTLSec <= 0 {
-		o.TTLSec = 900 // 15 minutes default
+		o.TTLSec = DefaultObservationTTLSec
 	}
 	if o.Confidence <= 0 {
 		if o.SourceType == SourceTypeLocalPresence || o.LocalPresence {
-			o.Confidence = 0.5
+			o.Confidence = localPresenceConfidence
 		} else {
-			o.Confidence = 0.85
+			o.Confidence = defaultSpotConfidence
 		}
 	}
-	if o.Confidence > 1.0 {
-		o.Confidence = 1.0
+	if o.Confidence > maxConfidence {
+		o.Confidence = maxConfidence
 	}
 
-	// Clock skew detection: if observed_at is more than 2 minutes in the future or 15 minutes skewed on real-time SDR push.
-	const maxFutureSkew = 2 * time.Minute
-	if o.ObservedAt.Sub(o.IngestedAt) > maxFutureSkew {
+	// Clock skew detection: flag observations timestamped significantly in the future.
+	if o.ObservedAt.Sub(o.IngestedAt) > maxFutureClockSkew {
 		o.ClockSkewSuspect = true
 	}
 
@@ -186,44 +211,30 @@ func (o *Observation) Normalize(now time.Time) error {
 	return nil
 }
 
-// SpaceWeather holds solar and geomagnetic indices used by propagation models (FR-PRED-02).
-type SpaceWeather struct {
-	SourceID   string    `json:"source_id"`
-	SFI        float64   `json:"sfi"`
-	SSN        float64   `json:"ssn"`
-	KIndex     float64   `json:"k_index"`
-	AIndex     float64   `json:"a_index"`
-	StormAlert string    `json:"storm_alert"`
-	ObservedAt time.Time `json:"observed_at"`
-	TTLSec     int       `json:"ttl_sec"`
-	Stale      bool      `json:"stale"`
-}
-
-// DefaultSpaceWeather returns a conservative fallback snapshot marked stale.
-func DefaultSpaceWeather(now time.Time) SpaceWeather {
-	return SpaceWeather{
-		SourceID:   "fallback",
-		SFI:        120,
-		SSN:        70,
-		KIndex:     2.0,
-		AIndex:     8.0,
-		StormAlert: "none",
-		ObservedAt: now.UTC(),
-		TTLSec:     1800,
-		Stale:      true,
+// NormalizeBatch applies default source metadata and Normalize to each observation,
+// returning valid observations and the newest ObservedAt timestamp.
+func NormalizeBatch(obs []Observation, defaultSourceID string, defaultSourceType SourceType, now time.Time) (valid []Observation, latest time.Time) {
+	valid = make([]Observation, 0, len(obs))
+	latest = now.UTC()
+	for i := range obs {
+		o := obs[i]
+		if o.SourceID == "" {
+			o.SourceID = defaultSourceID
+		}
+		if o.LocalPresence {
+			o.SourceType = SourceTypeLocalPresence
+		} else if o.SourceType == "" {
+			o.SourceType = defaultSourceType
+		}
+		if err := o.Normalize(now); err != nil {
+			continue
+		}
+		if len(valid) == 0 || o.ObservedAt.After(latest) {
+			latest = o.ObservedAt
+		}
+		valid = append(valid, o)
 	}
-}
-
-// IsExpired returns true when the space weather reading has exceeded its TTL.
-func (sw SpaceWeather) IsExpired(now time.Time) bool {
-	if sw.ObservedAt.IsZero() {
-		return true
-	}
-	ttl := sw.TTLSec
-	if ttl <= 0 {
-		ttl = 1800
-	}
-	return now.UTC().Sub(sw.ObservedAt.UTC()) > time.Duration(ttl)*time.Second
+	return valid, latest
 }
 
 // Node represents a receiver node (SDR agent, WebSDR reference, or spotter) on the map.
@@ -240,6 +251,37 @@ type Node struct {
 	ClockSkewSuspect bool              `json:"clock_skew_suspect"`
 	WebSDRURL        string            `json:"websdr_url,omitempty"`
 	Metadata         map[string]string `json:"metadata,omitempty"`
+}
+
+// Normalize validates the node, detects NTP clock skew on its heartbeat,
+// and snaps coordinates to the Maidenhead grid center for privacy (UI-LOD-03).
+func (n *Node) Normalize(now time.Time) error {
+	if strings.TrimSpace(n.NodeID) == "" {
+		return errors.New("node.node_id is required")
+	}
+	if n.SourceType == "" {
+		n.SourceType = SourceTypeSDR
+	}
+	if n.LastHeartbeatAt.IsZero() {
+		n.LastHeartbeatAt = now.UTC()
+	} else {
+		n.LastHeartbeatAt = n.LastHeartbeatAt.UTC()
+	}
+
+	if n.LastHeartbeatAt.Sub(now.UTC()) > maxFutureClockSkew || now.UTC().Sub(n.LastHeartbeatAt) > maxPastHeartbeatSkew {
+		n.ClockSkewSuspect = true
+	}
+
+	if n.Grid != "" {
+		if lat, lon, err := GridToLatLon(n.Grid); err == nil {
+			n.Lat = lat
+			n.Lon = lon
+			if norm, nerr := NormalizeGrid(n.Grid); nerr == nil {
+				n.Grid = norm
+			}
+		}
+	}
+	return nil
 }
 
 // PredictionRequest specifies inputs for HF propagation prediction (FR-PRED-01).
@@ -315,7 +357,6 @@ func (b BBox) Contains(lat, lon float64) bool {
 	if b.MinLon <= b.MaxLon {
 		return lon >= b.MinLon && lon <= b.MaxLon
 	}
-	// Wrapped across ±180°
 	return lon >= b.MinLon || lon <= b.MaxLon
 }
 
@@ -323,13 +364,13 @@ func (b BBox) Contains(lat, lon float64) bool {
 func ParseWindow(w string) (time.Duration, error) {
 	switch strings.ToLower(strings.TrimSpace(w)) {
 	case "", "15m":
-		return 15 * time.Minute, nil
+		return Window15m, nil
 	case "5m":
-		return 5 * time.Minute, nil
+		return Window5m, nil
 	case "60m", "1h":
-		return 60 * time.Minute, nil
+		return Window60m, nil
 	case "24h":
-		return 24 * time.Hour, nil
+		return Window24h, nil
 	default:
 		return 0, fmt.Errorf("unsupported window %q (allowed: 5m, 15m, 60m, 24h)", w)
 	}

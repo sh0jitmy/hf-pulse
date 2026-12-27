@@ -39,7 +39,7 @@ type Checker struct {
 	enabled bool
 	baseURL string
 	client  *http.Client
-	limiter *ratelimit.Bucket
+	limiter *ratelimit.RateLimiter
 }
 
 // New creates an opt-in WebSDR checker. When enabled is false, Check returns ErrDisabled.
@@ -54,7 +54,7 @@ func New(enabled bool, baseURL string, client *http.Client) *Checker {
 		enabled: enabled,
 		baseURL: strings.TrimRight(baseURL, "/"),
 		client:  client,
-		limiter: ratelimit.NewBucket(0.2, 1), // strictly single on-demand check
+		limiter: ratelimit.NewRateLimiter(0.2, 1), // strictly single on-demand check
 	}
 }
 

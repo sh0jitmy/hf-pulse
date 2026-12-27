@@ -14,7 +14,7 @@
 //
 // Author: sh0jitmy
 
-// Package ratelimit implements concurrency-safe token bucket limiters for
+// Package ratelimit implements concurrency-safe permit-based rate limiters for
 // per-connector throttling and per-client API query protection.
 package ratelimit
 
@@ -23,84 +23,91 @@ import (
 	"time"
 )
 
-// Bucket is a single token bucket rate limiter.
-type Bucket struct {
-	mu       sync.Mutex
-	rate     float64 // tokens per second
-	burst    float64
-	tokens   float64
-	lastTick time.Time
-	nowFn    func() time.Time
+const (
+	defaultPermitsPerSec  = 1.0
+	defaultMaxPermits     = 1
+	singleRequestPermit   = 1.0
+	defaultMaxTrackedKeys = 4096
+)
+
+// RateLimiter is a single permit-based rate limiter refilling at permitsPerSec up to maxPermits.
+type RateLimiter struct {
+	mu               sync.Mutex
+	permitsPerSec    float64
+	maxPermits       float64
+	availablePermits float64
+	lastRefillAt     time.Time
+	nowFn            func() time.Time
 }
 
-// NewBucket creates a token bucket refilling at rate tokens/sec with capacity burst.
-func NewBucket(rate float64, burst int) *Bucket {
-	if rate <= 0 {
-		rate = 1
+// NewRateLimiter creates a RateLimiter refilling at permitsPerSec with burst capacity maxPermits.
+func NewRateLimiter(permitsPerSec float64, maxPermits int) *RateLimiter {
+	if permitsPerSec <= 0 {
+		permitsPerSec = defaultPermitsPerSec
 	}
-	if burst <= 0 {
-		burst = 1
+	if maxPermits <= 0 {
+		maxPermits = defaultMaxPermits
 	}
 	now := time.Now()
-	return &Bucket{
-		rate:     rate,
-		burst:    float64(burst),
-		tokens:   float64(burst),
-		lastTick: now,
-		nowFn:    time.Now,
+	return &RateLimiter{
+		permitsPerSec:    permitsPerSec,
+		maxPermits:       float64(maxPermits),
+		availablePermits: float64(maxPermits),
+		lastRefillAt:     now,
+		nowFn:            time.Now,
 	}
 }
 
-// Allow consumes one token if available and returns true; otherwise returns false.
-func (b *Bucket) Allow() bool {
-	b.mu.Lock()
-	defer b.mu.Unlock()
+// Allow consumes one permit if available and returns true; otherwise returns false.
+func (rl *RateLimiter) Allow() bool {
+	rl.mu.Lock()
+	defer rl.mu.Unlock()
 
-	now := b.nowFn()
-	elapsed := now.Sub(b.lastTick).Seconds()
+	now := rl.nowFn()
+	elapsed := now.Sub(rl.lastRefillAt).Seconds()
 	if elapsed > 0 {
-		b.tokens += elapsed * b.rate
-		if b.tokens > b.burst {
-			b.tokens = b.burst
+		rl.availablePermits += elapsed * rl.permitsPerSec
+		if rl.availablePermits > rl.maxPermits {
+			rl.availablePermits = rl.maxPermits
 		}
-		b.lastTick = now
+		rl.lastRefillAt = now
 	}
-	if b.tokens < 1.0 {
+	if rl.availablePermits < singleRequestPermit {
 		return false
 	}
-	b.tokens -= 1.0
+	rl.availablePermits -= singleRequestPermit
 	return true
 }
 
-// KeyedLimiter maintains independent token buckets per key (e.g. IP or connector ID).
+// KeyedLimiter maintains independent RateLimiters per key (e.g. client IP or connector ID).
 type KeyedLimiter struct {
-	mu      sync.Mutex
-	rate    float64
-	burst   int
-	buckets map[string]*Bucket
+	mu            sync.Mutex
+	permitsPerSec float64
+	maxPermits    int
+	limiters      map[string]*RateLimiter
 }
 
 // NewKeyedLimiter creates a keyed rate limiter.
-func NewKeyedLimiter(rate float64, burst int) *KeyedLimiter {
+func NewKeyedLimiter(permitsPerSec float64, maxPermits int) *KeyedLimiter {
 	return &KeyedLimiter{
-		rate:    rate,
-		burst:   burst,
-		buckets: make(map[string]*Bucket),
+		permitsPerSec: permitsPerSec,
+		maxPermits:    maxPermits,
+		limiters:      make(map[string]*RateLimiter),
 	}
 }
 
 // Allow checks whether the given key is allowed to proceed.
 func (kl *KeyedLimiter) Allow(key string) bool {
 	kl.mu.Lock()
-	b, ok := kl.buckets[key]
+	rl, ok := kl.limiters[key]
 	if !ok {
-		if len(kl.buckets) > 4096 {
+		if len(kl.limiters) >= defaultMaxTrackedKeys {
 			// Bound memory usage by resetting map when it grows large.
-			kl.buckets = make(map[string]*Bucket)
+			kl.limiters = make(map[string]*RateLimiter)
 		}
-		b = NewBucket(kl.rate, kl.burst)
-		kl.buckets[key] = b
+		rl = NewRateLimiter(kl.permitsPerSec, kl.maxPermits)
+		kl.limiters[key] = rl
 	}
 	kl.mu.Unlock()
-	return b.Allow()
+	return rl.Allow()
 }

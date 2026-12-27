@@ -31,26 +31,34 @@ import (
 	"github.com/sh0jitmy/hf-pulse/internal/platform/ratelimit"
 )
 
+const (
+	defaultHTTPTimeout   = 10 * time.Second
+	defaultPermitsPerSec = 0.1
+	defaultBurstPermits  = 2
+	secondsPerMinute     = 60.0
+	noaaLegacyTimeLayout = "2006-01-02 15:04:05"
+)
+
 // Connector implements contract.SpaceWeatherConnector for NOAA SWPC.
 type Connector struct {
 	cfg     config.ConnectorConfig
 	client  *http.Client
-	limiter *ratelimit.Bucket
+	limiter *ratelimit.RateLimiter
 }
 
 // New creates a NOAA SWPC connector.
 func New(cfg config.ConnectorConfig, client *http.Client) *Connector {
 	if client == nil {
-		client = &http.Client{Timeout: 10 * time.Second}
+		client = &http.Client{Timeout: defaultHTTPTimeout}
 	}
-	rps := cfg.RateLimitPerMin / 60.0
+	rps := cfg.RateLimitPerMin / secondsPerMinute
 	if rps <= 0 {
-		rps = 0.1
+		rps = defaultPermitsPerSec
 	}
 	return &Connector{
 		cfg:     cfg,
 		client:  client,
-		limiter: ratelimit.NewBucket(rps, 2),
+		limiter: ratelimit.NewRateLimiter(rps, defaultBurstPermits),
 	}
 }
 
@@ -101,55 +109,49 @@ func (c *Connector) FetchSpaceWeather(ctx context.Context) (domain.SpaceWeather,
 		return domain.SpaceWeather{}, fmt.Errorf("decode noaa-swpc json: %w", derr)
 	}
 
+	return parseSpaceWeatherPayload(p, c.ID(), time.Now().UTC()), nil
+}
+
+func parseSpaceWeatherPayload(p fluxPayload, sourceID string, now time.Time) domain.SpaceWeather {
 	sfi, err := strconv.ParseFloat(p.Flux, 64)
 	if err != nil || sfi <= 0 {
-		sfi = 120
+		sfi = domain.DefaultFallbackSFI
 	}
 	ssn, _ := strconv.ParseFloat(p.SSN, 64)
 	if ssn <= 0 {
-		ssn = (sfi - 60) * 1.1
-		if ssn < 0 {
-			ssn = 0
-		}
+		ssn = domain.EstimateSSNFromSFI(sfi)
 	}
 	kp, _ := strconv.ParseFloat(p.KIndex, 64)
 	ap, _ := strconv.ParseFloat(p.AIndex, 64)
 	if ap <= 0 {
-		ap = kp * 4
+		ap = domain.EstimateAIndexFromKp(kp)
 	}
 	storm := p.Storm
 	if storm == "" {
-		switch {
-		case kp >= 7:
-			storm = "G3"
-		case kp >= 6:
-			storm = "G2"
-		case kp >= 5:
-			storm = "G1"
-		default:
-			storm = "none"
-		}
-	}
-
-	obsAt := time.Now().UTC()
-	if p.TimeStamp != "" {
-		for _, layout := range []string{time.RFC3339, "2006-01-02 15:04:05"} {
-			if parsed, perr := time.Parse(layout, p.TimeStamp); perr == nil {
-				obsAt = parsed.UTC()
-				break
-			}
-		}
+		storm = domain.ClassifyGeomagneticStorm(kp)
 	}
 
 	return domain.SpaceWeather{
-		SourceID:   c.ID(),
+		SourceID:   sourceID,
 		SFI:        sfi,
 		SSN:        ssn,
 		KIndex:     kp,
 		AIndex:     ap,
 		StormAlert: storm,
-		ObservedAt: obsAt,
-		TTLSec:     1800,
+		ObservedAt: parseNOAATimestamp(p.TimeStamp, now),
+		TTLSec:     domain.DefaultSpaceWeatherTTLSec,
 		Stale:      false,
-	}, nil
+	}
+}
+
+func parseNOAATimestamp(raw string, fallback time.Time) time.Time {
+	if raw == "" {
+		return fallback.UTC()
+	}
+	for _, layout := range []string{time.RFC3339, noaaLegacyTimeLayout} {
+		if parsed, err := time.Parse(layout, raw); err == nil {
+			return parsed.UTC()
+		}
+	}
+	return fallback.UTC()
 }

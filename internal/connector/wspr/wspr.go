@@ -34,7 +34,7 @@ import (
 type Connector struct {
 	cfg     config.ConnectorConfig
 	client  *http.Client
-	limiter *ratelimit.Bucket
+	limiter *ratelimit.RateLimiter
 }
 
 // New creates a WSPR connector.
@@ -49,7 +49,7 @@ func New(cfg config.ConnectorConfig, client *http.Client) *Connector {
 	return &Connector{
 		cfg:     cfg,
 		client:  client,
-		limiter: ratelimit.NewBucket(rps, 2),
+		limiter: ratelimit.NewRateLimiter(rps, 2),
 	}
 }
 

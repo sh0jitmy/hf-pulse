@@ -14,8 +14,8 @@
 //
 // Author: sh0jitmy
 
-// Package ingest normalizes and persists observations from external connectors
-// and on-prem SDR agents with idempotency and clock-skew detection.
+// Package ingest orchestrates ingestion transactions from external connectors
+// and on-prem SDR agents into the persistence repository.
 package ingest
 
 import (
@@ -77,116 +77,102 @@ func NewService(
 // PollOnce runs one fetch cycle across all configured connectors and space weather source.
 func (s *Service) PollOnce(ctx context.Context) {
 	now := s.nowFn()
-
 	if s.swConn != nil {
-		sw, err := s.swConn.FetchSpaceWeather(ctx)
-		if err != nil {
-			s.logger.WarnContext(ctx, "space weather fetch failed", "source", s.swConn.ID(), "err", err)
-			if s.metrics != nil {
-				s.metrics.UpstreamErrors.WithLabelValues(s.swConn.ID()).Inc()
-			}
-			_ = s.repo.RecordSourceHealth(ctx, s.swConn.ID(), time.Time{}, false, err.Error())
-		} else {
-			if serr := s.repo.SaveSpaceWeather(ctx, sw); serr != nil {
-				s.logger.ErrorContext(ctx, "save space weather failed", "err", serr)
-			} else {
-				_ = s.repo.RecordSourceHealth(ctx, s.swConn.ID(), sw.ObservedAt, true, "")
-			}
-		}
+		s.pollSpaceWeather(ctx)
 	}
-
 	for _, c := range s.connectors {
-		obs, err := c.Fetch(ctx)
-		if err != nil {
-			s.logger.WarnContext(ctx, "connector fetch failed", "source", c.ID(), "err", err)
-			if s.metrics != nil {
-				s.metrics.UpstreamErrors.WithLabelValues(c.ID()).Inc()
-			}
-			_ = s.repo.RecordSourceHealth(ctx, c.ID(), time.Time{}, false, err.Error())
-			continue
-		}
-		valid := make([]domain.Observation, 0, len(obs))
-		latestObs := now
-		for i := range obs {
-			o := obs[i]
-			if o.SourceID == "" {
-				o.SourceID = c.ID()
-			}
-			if o.SourceType == "" {
-				o.SourceType = c.SourceType()
-			}
-			if nerr := o.Normalize(now); nerr != nil {
-				continue
-			}
-			if o.ObservedAt.After(latestObs) || len(valid) == 0 {
-				latestObs = o.ObservedAt
-			}
-			valid = append(valid, o)
-		}
-
-		inserted, uerr := s.repo.UpsertObservations(ctx, valid)
-		if uerr != nil {
-			s.logger.ErrorContext(ctx, "upsert observations failed", "source", c.ID(), "err", uerr)
-			_ = s.repo.RecordSourceHealth(ctx, c.ID(), time.Time{}, false, uerr.Error())
-			continue
-		}
-		if s.metrics != nil && inserted > 0 {
-			s.metrics.IngestedObservations.WithLabelValues(c.ID(), string(c.SourceType())).Add(float64(inserted))
-		}
-		_ = s.repo.RecordSourceHealth(ctx, c.ID(), latestObs, true, "")
+		s.pollConnector(ctx, c, now)
 	}
 }
 
-// IngestSDRBatch validates, normalizes, and persists an SDR agent push payload (FR-SDR-01..03).
+func (s *Service) pollSpaceWeather(ctx context.Context) {
+	sw, err := s.swConn.FetchSpaceWeather(ctx)
+	if err != nil {
+		s.logger.WarnContext(ctx, "space weather fetch failed", "source", s.swConn.ID(), "err", err)
+		s.recordUpstreamError(s.swConn.ID())
+		_ = s.repo.RecordSourceHealth(ctx, s.swConn.ID(), time.Time{}, false, err.Error())
+		return
+	}
+	if serr := s.repo.SaveSpaceWeather(ctx, sw); serr != nil {
+		s.logger.ErrorContext(ctx, "save space weather failed", "err", serr)
+		return
+	}
+	_ = s.repo.RecordSourceHealth(ctx, s.swConn.ID(), sw.ObservedAt, true, "")
+}
+
+func (s *Service) pollConnector(ctx context.Context, c contract.Connector, now time.Time) {
+	obs, err := c.Fetch(ctx)
+	if err != nil {
+		s.logger.WarnContext(ctx, "connector fetch failed", "source", c.ID(), "err", err)
+		s.recordUpstreamError(c.ID())
+		_ = s.repo.RecordSourceHealth(ctx, c.ID(), time.Time{}, false, err.Error())
+		return
+	}
+
+	valid, latestObs := domain.NormalizeBatch(obs, c.ID(), c.SourceType(), now)
+	inserted, uerr := s.repo.UpsertObservations(ctx, valid)
+	if uerr != nil {
+		s.logger.ErrorContext(ctx, "upsert observations failed", "source", c.ID(), "err", uerr)
+		_ = s.repo.RecordSourceHealth(ctx, c.ID(), time.Time{}, false, uerr.Error())
+		return
+	}
+	if s.metrics != nil && inserted > 0 {
+		s.metrics.IngestedObservations.WithLabelValues(c.ID(), string(c.SourceType())).Add(float64(inserted))
+	}
+	_ = s.repo.RecordSourceHealth(ctx, c.ID(), latestObs, true, "")
+}
+
+// IngestSDRBatch persists a validated SDR agent push payload (FR-SDR-01..03).
 func (s *Service) IngestSDRBatch(ctx context.Context, payload SDRPushPayload) (SDRPushResult, error) {
 	if payload.Node == nil && len(payload.Observations) == 0 {
 		return SDRPushResult{}, errors.New("empty sdr push payload")
 	}
+
 	now := s.nowFn()
 	var res SDRPushResult
+	var defaultNodeID string
 
 	if payload.Node != nil {
-		n := *payload.Node
-		if n.NodeID == "" {
-			return SDRPushResult{}, errors.New("node.node_id is required")
+		nodeSkew, err := s.ingestSDRNode(ctx, *payload.Node, now)
+		if err != nil {
+			return SDRPushResult{}, err
 		}
-		if n.SourceType == "" {
-			n.SourceType = domain.SourceTypeSDR
-		}
-		if n.LastHeartbeatAt.IsZero() {
-			n.LastHeartbeatAt = now
-		} else {
-			n.LastHeartbeatAt = n.LastHeartbeatAt.UTC()
-		}
-		// Detect NTP clock skew (>2m future or >5m drift on live heartbeat).
-		if n.LastHeartbeatAt.Sub(now) > 2*time.Minute || now.Sub(n.LastHeartbeatAt) > 15*time.Minute {
-			n.ClockSkewSuspect = true
-			res.ClockSkew = true
-		}
-		// Enforce grid-center coordinates for privacy (UI-LOD-03).
-		if n.Grid != "" {
-			if lat, lon, err := domain.GridToLatLon(n.Grid); err == nil {
-				n.Lat = lat
-				n.Lon = lon
-				if norm, nerr := domain.NormalizeGrid(n.Grid); nerr == nil {
-					n.Grid = norm
-				}
-			}
-		}
-		if err := s.repo.UpsertNode(ctx, n); err != nil {
-			return SDRPushResult{}, fmt.Errorf("upsert sdr node: %w", err)
-		}
-		_ = s.repo.RecordSourceHealth(ctx, n.NodeID, n.LastHeartbeatAt, true, "")
+		res.ClockSkew = res.ClockSkew || nodeSkew
+		defaultNodeID = payload.Node.NodeID
 	}
 
-	normalized := make([]domain.Observation, 0, len(payload.Observations))
-	for i := range payload.Observations {
-		o := payload.Observations[i]
-		if o.SourceID == "" && payload.Node != nil {
-			o.SourceID = payload.Node.NodeID
+	if len(payload.Observations) > 0 {
+		obsRes, err := s.ingestSDRObservations(ctx, payload.Observations, defaultNodeID, now)
+		if err != nil {
+			return SDRPushResult{}, err
+		}
+		res.Accepted = obsRes.Accepted
+		res.Deduplicated = obsRes.Deduplicated
+		res.ClockSkew = res.ClockSkew || obsRes.ClockSkew
+	}
+	return res, nil
+}
+
+func (s *Service) ingestSDRNode(ctx context.Context, node domain.Node, now time.Time) (bool, error) {
+	if err := node.Normalize(now); err != nil {
+		return false, err
+	}
+	if err := s.repo.UpsertNode(ctx, node); err != nil {
+		return false, fmt.Errorf("upsert sdr node: %w", err)
+	}
+	_ = s.repo.RecordSourceHealth(ctx, node.NodeID, node.LastHeartbeatAt, true, "")
+	return node.ClockSkewSuspect, nil
+}
+
+func (s *Service) ingestSDRObservations(ctx context.Context, raw []domain.Observation, defaultSourceID string, now time.Time) (SDRPushResult, error) {
+	normalized := make([]domain.Observation, 0, len(raw))
+	clockSkew := false
+	for i := range raw {
+		o := raw[i]
+		if o.SourceID == "" {
+			o.SourceID = defaultSourceID
 		}
 		if o.LocalPresence {
-			// FR-SDR-03: Uncorroborated local detections are tracked separately as Local Presence.
 			o.SourceType = domain.SourceTypeLocalPresence
 		} else if o.SourceType == "" {
 			o.SourceType = domain.SourceTypeSDR
@@ -195,24 +181,31 @@ func (s *Service) IngestSDRBatch(ctx context.Context, payload SDRPushPayload) (S
 			return SDRPushResult{}, fmt.Errorf("invalid observation[%d]: %w", i, err)
 		}
 		if o.ClockSkewSuspect {
-			res.ClockSkew = true
+			clockSkew = true
 		}
 		normalized = append(normalized, o)
 	}
 
-	if len(normalized) > 0 {
-		inserted, err := s.repo.UpsertObservations(ctx, normalized)
-		if err != nil {
-			return SDRPushResult{}, fmt.Errorf("upsert sdr observations: %w", err)
-		}
-		res.Accepted = inserted
-		res.Deduplicated = len(normalized) - inserted
-		if s.metrics != nil && inserted > 0 {
-			for _, o := range normalized {
-				s.metrics.IngestedObservations.WithLabelValues(o.SourceID, string(o.SourceType)).Inc()
-			}
-		}
-		_ = s.repo.RecordSourceHealth(ctx, normalized[0].SourceID, now, true, "")
+	inserted, err := s.repo.UpsertObservations(ctx, normalized)
+	if err != nil {
+		return SDRPushResult{}, fmt.Errorf("upsert sdr observations: %w", err)
 	}
-	return res, nil
+	if s.metrics != nil && inserted > 0 {
+		for _, o := range normalized {
+			s.metrics.IngestedObservations.WithLabelValues(o.SourceID, string(o.SourceType)).Inc()
+		}
+	}
+	_ = s.repo.RecordSourceHealth(ctx, normalized[0].SourceID, now, true, "")
+
+	return SDRPushResult{
+		Accepted:     inserted,
+		Deduplicated: len(normalized) - inserted,
+		ClockSkew:    clockSkew,
+	}, nil
+}
+
+func (s *Service) recordUpstreamError(sourceID string) {
+	if s.metrics != nil {
+		s.metrics.UpstreamErrors.WithLabelValues(sourceID).Inc()
+	}
 }
