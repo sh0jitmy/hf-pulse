@@ -1,0 +1,19 @@
+[Unit]
+Description=hf-pulse HTTP API & Radar UI
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=hfpulse
+Group=hfpulse
+EnvironmentFile=-/etc/hf-pulse/api.env
+ExecStart=/usr/local/bin/hf-pulse-api
+Restart=on-failure
+RestartSec=5s
+NoNewPrivileges=true
+ProtectSystem=strict
+ReadWritePaths=/var/lib/hf-pulse
+
+[Install]
+WantedBy=multi-user.target

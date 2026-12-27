@@ -1,0 +1,201 @@
+// Copyright 2026 hf-pulse Contributors
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+//
+// Author: sh0jitmy
+
+// Package predict orchestrates cached HF propagation predictions and space weather fallback.
+package predict
+
+import (
+	"context"
+	"fmt"
+	"time"
+
+	"golang.org/x/sync/singleflight"
+
+	"github.com/sh0jitmy/hf-pulse/internal/contract"
+	"github.com/sh0jitmy/hf-pulse/internal/domain"
+	"github.com/sh0jitmy/hf-pulse/internal/platform/cache"
+	"github.com/sh0jitmy/hf-pulse/internal/platform/telemetry"
+)
+
+const (
+	defaultModelVersion      = "hf-pulse-ionos-v1"
+	defaultPredictCacheTTL   = 60 * time.Second
+	defaultPredictCacheSize  = 2048
+	defaultStaleAfter        = 10 * time.Minute
+	predictKeyTimeResolution = 10 * time.Minute
+	missingSourceAgeSec      = -1
+)
+
+// HeuristicPredictor adapts domain.EvaluatePropagation to contract.Predictor (FR-PRED-01, FR-PRED-03).
+type HeuristicPredictor struct {
+	version string
+}
+
+// NewHeuristicPredictor returns a HeuristicPredictor.
+func NewHeuristicPredictor() *HeuristicPredictor {
+	return &HeuristicPredictor{version: defaultModelVersion}
+}
+
+func (p *HeuristicPredictor) ModelVersion() string { return p.version }
+
+// Predict delegates propagation physics calculation to the domain layer.
+func (p *HeuristicPredictor) Predict(_ context.Context, req domain.PredictionRequest, sw domain.SpaceWeather) (domain.PredictionResult, error) {
+	return domain.EvaluatePropagation(req, sw, p.version, time.Now().UTC())
+}
+
+// PredictionResponse wraps PredictionResult with mandatory ResponseMeta.
+type PredictionResponse struct {
+	domain.ResponseMeta
+	Prediction domain.PredictionResult `json:"prediction"`
+}
+
+// Service coordinates cached propagation predictions with space weather fallback.
+type Service struct {
+	repo       contract.Repository
+	predictor  contract.Predictor
+	metrics    *telemetry.Metrics
+	cache      *cache.TTLCache[domain.PredictionResult]
+	cacheTTL   time.Duration
+	staleAfter time.Duration
+	sf         singleflight.Group
+}
+
+// NewService constructs a predict.Service.
+func NewService(repo contract.Repository, predictor contract.Predictor, metrics *telemetry.Metrics, staleAfter time.Duration) *Service {
+	if predictor == nil {
+		predictor = NewHeuristicPredictor()
+	}
+	if staleAfter <= 0 {
+		staleAfter = defaultStaleAfter
+	}
+	return &Service{
+		repo:       repo,
+		predictor:  predictor,
+		metrics:    metrics,
+		cache:      cache.NewTTLCache[domain.PredictionResult](defaultPredictCacheSize),
+		cacheTTL:   defaultPredictCacheTTL,
+		staleAfter: staleAfter,
+	}
+}
+
+// Predict evaluates or serves from cache a propagation prediction for req.
+func (s *Service) Predict(ctx context.Context, req domain.PredictionRequest) (PredictionResponse, error) {
+	now := time.Now().UTC()
+	if req.Time.IsZero() {
+		req.Time = now
+	}
+	sw, meta := s.currentSpaceWeatherAndMeta(ctx, now)
+	key := buildCacheKey(req, sw)
+
+	if res, ok := s.cache.Get(key, now); ok {
+		if s.metrics != nil {
+			s.metrics.CacheHits.WithLabelValues("predict").Inc()
+		}
+		return PredictionResponse{ResponseMeta: meta, Prediction: res}, nil
+	}
+	if s.metrics != nil {
+		s.metrics.CacheMisses.WithLabelValues("predict").Inc()
+	}
+
+	val, err, _ := s.sf.Do(key, func() (any, error) {
+		start := time.Now()
+		res, perr := s.predictor.Predict(ctx, req, sw)
+		if perr != nil {
+			return nil, perr
+		}
+		if s.metrics != nil {
+			s.metrics.PredictionDuration.WithLabelValues(s.predictor.ModelVersion()).Observe(time.Since(start).Seconds())
+		}
+		s.cache.Set(key, res, now.Add(s.cacheTTL))
+		return res, nil
+	})
+	if err != nil {
+		return PredictionResponse{}, err
+	}
+	return PredictionResponse{
+		ResponseMeta: meta,
+		Prediction:   val.(domain.PredictionResult),
+	}, nil
+}
+
+// LatestSpaceWeather returns the latest space weather snapshot with staleness and ResponseMeta.
+func (s *Service) LatestSpaceWeather(ctx context.Context) (domain.SpaceWeather, domain.ResponseMeta) {
+	return s.currentSpaceWeatherAndMeta(ctx, time.Now().UTC())
+}
+
+func (s *Service) currentSpaceWeatherAndMeta(ctx context.Context, now time.Time) (domain.SpaceWeather, domain.ResponseMeta) {
+	sw := domain.DefaultSpaceWeather(now)
+	if s.repo != nil {
+		if latest, err := s.repo.LatestSpaceWeather(ctx); err == nil && latest != nil {
+			sw = *latest
+			if sw.IsExpired(now) {
+				sw.Stale = true
+			}
+		}
+	}
+
+	meta := BuildResponseMeta(ctx, s.repo, s.staleAfter, now)
+	if sw.Stale {
+		meta.Degraded = true
+	}
+	return sw, meta
+}
+
+func buildCacheKey(req domain.PredictionRequest, sw domain.SpaceWeather) string {
+	return fmt.Sprintf("%s|%s|%.2f|%.2f|%.2f|%.2f|%s|%.0f|%s|%.0f|%.1f|%v",
+		req.TXGrid, req.RXGrid, req.TXLat, req.TXLon, req.RXLat, req.RXLon,
+		req.Time.UTC().Truncate(predictKeyTimeResolution).Format(time.RFC3339),
+		req.PowerW, req.Antenna, sw.SFI, sw.KIndex, sw.Stale,
+	)
+}
+
+// BuildResponseMeta computes degraded status and per-source age seconds from source_health.
+func BuildResponseMeta(ctx context.Context, repo contract.Repository, staleAfter time.Duration, now time.Time) domain.ResponseMeta {
+	meta := domain.ResponseMeta{
+		Degraded:    false,
+		GeneratedAt: now.UTC(),
+		SourceAges:  make(map[string]int64),
+	}
+	if repo == nil {
+		meta.Degraded = true
+		return meta
+	}
+	healthMap, err := repo.GetSourceHealth(ctx)
+	if err != nil || len(healthMap) == 0 {
+		meta.Degraded = true
+		return meta
+	}
+
+	anyHealthy := false
+	for id, h := range healthMap {
+		if h.LastSuccessAt.IsZero() {
+			meta.SourceAges[id] = missingSourceAgeSec
+			meta.Degraded = true
+			continue
+		}
+		age := max(int64(0), int64(now.UTC().Sub(h.LastSuccessAt.UTC()).Seconds()))
+		meta.SourceAges[id] = age
+		if !h.Healthy || time.Duration(age)*time.Second > staleAfter {
+			meta.Degraded = true
+		} else {
+			anyHealthy = true
+		}
+	}
+	if !anyHealthy {
+		meta.Degraded = true
+	}
+	return meta
+}

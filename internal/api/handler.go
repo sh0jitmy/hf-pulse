@@ -1,0 +1,379 @@
+// Copyright 2026 hf-pulse Contributors
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+//
+// Author: sh0jitmy
+
+// Package api exposes the REST/SSE HTTP endpoints and embedded Radar365-style
+// map dashboard for hf-pulse. It depends only on internal/app, internal/contract,
+// internal/domain, and internal/platform.
+package api
+
+import (
+	"embed"
+	"encoding/json"
+	"fmt"
+	"io/fs"
+	"log/slog"
+	"net"
+	"net/http"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/prometheus/client_golang/prometheus/promhttp"
+
+	apispec "github.com/sh0jitmy/hf-pulse/api"
+	"github.com/sh0jitmy/hf-pulse/internal/app/ingest"
+	"github.com/sh0jitmy/hf-pulse/internal/app/mapquery"
+	"github.com/sh0jitmy/hf-pulse/internal/app/predict"
+	"github.com/sh0jitmy/hf-pulse/internal/app/status"
+	"github.com/sh0jitmy/hf-pulse/internal/contract"
+	"github.com/sh0jitmy/hf-pulse/internal/domain"
+	"github.com/sh0jitmy/hf-pulse/internal/platform/auth"
+	"github.com/sh0jitmy/hf-pulse/internal/platform/ratelimit"
+	"github.com/sh0jitmy/hf-pulse/internal/platform/telemetry"
+	"github.com/sh0jitmy/hf-pulse/internal/version"
+)
+
+//go:embed ui/*
+var uiFS embed.FS
+
+// Dependencies groups application services required by the HTTP server.
+type Dependencies struct {
+	MapQuery *mapquery.Service
+	Predict  *predict.Service
+	Status   *status.Service
+	Ingest   *ingest.Service
+	WebSDR   contract.WebSDRChecker
+	Auth     *auth.Authenticator
+	Limiter  *ratelimit.KeyedLimiter
+	Metrics  *telemetry.Metrics
+	Logger   *slog.Logger
+	SSE      *SSEHub
+}
+
+// Server wraps the HTTP handler mux and dependencies.
+type Server struct {
+	deps Dependencies
+	mux  *http.ServeMux
+}
+
+// NewServer constructs an HTTP API + Radar UI server.
+func NewServer(deps Dependencies) *Server {
+	if deps.Logger == nil {
+		deps.Logger = slog.Default()
+	}
+	if deps.SSE == nil {
+		deps.SSE = NewSSEHub()
+	}
+	if deps.Limiter == nil {
+		deps.Limiter = ratelimit.NewKeyedLimiter(30, 60)
+	}
+	if deps.Auth == nil {
+		deps.Auth = auth.NewAuthenticator(nil)
+	}
+
+	s := &Server{
+		deps: deps,
+		mux:  http.NewServeMux(),
+	}
+	s.registerRoutes()
+	return s
+}
+
+// Handler returns the root http.Handler with rate limiting and security headers.
+func (s *Server) Handler() http.Handler {
+	return s.withMiddleware(s.mux)
+}
+
+func (s *Server) registerRoutes() {
+	s.mux.HandleFunc("GET /v1/healthz", s.handleHealthz)
+	s.mux.HandleFunc("GET /v1/openapi.yaml", s.handleOpenAPI)
+	s.mux.HandleFunc("GET /v1/map/paths", s.handleMapPaths)
+	s.mux.HandleFunc("GET /v1/map/nodes", s.handleMapNodes)
+	s.mux.HandleFunc("GET /v1/predict", s.handlePredict)
+	s.mux.HandleFunc("GET /v1/status", s.handleStatus)
+	s.mux.HandleFunc("GET /v1/space-weather", s.handleSpaceWeather)
+	s.mux.HandleFunc("POST /v1/ingest/sdr", s.handleIngestSDR)
+	s.mux.HandleFunc("POST /v1/websdr/check", s.handleWebSDRCheck)
+	s.mux.HandleFunc("GET /v1/events", s.handleSSE)
+
+	if s.deps.Metrics != nil && s.deps.Metrics.Registry != nil {
+		s.mux.Handle("GET /metrics", promhttp.HandlerFor(s.deps.Metrics.Registry, promhttp.HandlerOpts{}))
+	}
+
+	sub, err := fs.Sub(uiFS, "ui")
+	if err == nil {
+		fileServer := http.FileServer(http.FS(sub))
+		s.mux.Handle("GET /", fileServer)
+	}
+}
+
+func (s *Server) withMiddleware(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("X-Content-Type-Options", "nosniff")
+		w.Header().Set("X-Frame-Options", "SAMEORIGIN")
+		w.Header().Set("Referrer-Policy", "strict-origin-when-cross-origin")
+
+		if strings.HasPrefix(r.URL.Path, "/v1/") && r.URL.Path != "/v1/healthz" && r.URL.Path != "/v1/events" {
+			host, _, err := net.SplitHostPort(r.RemoteAddr)
+			if err != nil {
+				host = r.RemoteAddr
+			}
+			if !s.deps.Limiter.Allow(host) {
+				writeJSON(w, http.StatusTooManyRequests, map[string]string{"error": "rate limit exceeded"})
+				return
+			}
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+func (s *Server) handleHealthz(w http.ResponseWriter, _ *http.Request) {
+	writeJSON(w, http.StatusOK, map[string]any{
+		"status":  "ok",
+		"service": "hf-pulse",
+		"version": version.Version,
+		"time":    time.Now().UTC(),
+	})
+}
+
+func (s *Server) handleOpenAPI(w http.ResponseWriter, _ *http.Request) {
+	w.Header().Set("Content-Type", "application/yaml; charset=utf-8")
+	w.WriteHeader(http.StatusOK)
+	_, _ = w.Write(apispec.OpenAPISpec)
+}
+
+func (s *Server) handleMapPaths(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	bbox, err := mapquery.ParseBBox(q.Get("bbox"))
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		return
+	}
+	zoom := parseIntDefault(q.Get("zoom"), 3)
+	maxElems := parseIntDefault(q.Get("max_elements"), 0)
+
+	resp, err := s.deps.MapQuery.QueryPaths(r.Context(), mapquery.PathsRequest{
+		Band:        q.Get("band"),
+		Mode:        q.Get("mode"),
+		Window:      q.Get("window"),
+		Zoom:        zoom,
+		BBox:        bbox,
+		MaxElements: maxElems,
+	})
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		return
+	}
+	writeJSON(w, http.StatusOK, resp)
+}
+
+func (s *Server) handleMapNodes(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	bbox, err := mapquery.ParseBBox(q.Get("bbox"))
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		return
+	}
+	st := domain.SourceType(strings.TrimSpace(q.Get("source_type")))
+	if st != "" && !st.Valid() {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid source_type"})
+		return
+	}
+	resp, err := s.deps.MapQuery.QueryNodes(r.Context(), mapquery.NodesRequest{
+		BBox:       bbox,
+		SourceType: st,
+	})
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		return
+	}
+	writeJSON(w, http.StatusOK, resp)
+}
+
+func (s *Server) handlePredict(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	req := domain.PredictionRequest{
+		TXGrid:  q.Get("tx_grid"),
+		RXGrid:  q.Get("rx_grid"),
+		TXLat:   parseFloatDefault(q.Get("tx_lat"), 0),
+		TXLon:   parseFloatDefault(q.Get("tx_lon"), 0),
+		RXLat:   parseFloatDefault(q.Get("rx_lat"), 0),
+		RXLon:   parseFloatDefault(q.Get("rx_lon"), 0),
+		PowerW:  parseFloatDefault(q.Get("power_w"), 100),
+		Antenna: q.Get("antenna"),
+	}
+	if ts := strings.TrimSpace(q.Get("time")); ts != "" {
+		parsed, err := time.Parse(time.RFC3339, ts)
+		if err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid time format (use RFC3339)"})
+			return
+		}
+		req.Time = parsed
+	}
+	resp, err := s.deps.Predict.Predict(r.Context(), req)
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		return
+	}
+	writeJSON(w, http.StatusOK, resp)
+}
+
+func (s *Server) handleStatus(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	resp, err := s.deps.Status.Lookup(r.Context(), status.Query{
+		Callsign: q.Get("callsign"),
+		FreqKHz:  parseFloatDefault(q.Get("freq_khz"), 0),
+		Band:     q.Get("band"),
+		Window:   q.Get("window"),
+		TXGrid:   q.Get("tx_grid"),
+		RXGrid:   q.Get("rx_grid"),
+	})
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		return
+	}
+	writeJSON(w, http.StatusOK, resp)
+}
+
+func (s *Server) handleSpaceWeather(w http.ResponseWriter, r *http.Request) {
+	sw, meta := s.deps.Predict.LatestSpaceWeather(r.Context())
+	writeJSON(w, http.StatusOK, map[string]any{
+		"degraded":      meta.Degraded,
+		"generated_at":  meta.GeneratedAt,
+		"source_ages":   meta.SourceAges,
+		"space_weather": sw,
+	})
+}
+
+func (s *Server) handleIngestSDR(w http.ResponseWriter, r *http.Request) {
+	principal, err := s.deps.Auth.Authenticate(r, "ingest:sdr")
+	if err != nil {
+		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": err.Error()})
+		return
+	}
+
+	r.Body = http.MaxBytesReader(w, r.Body, 1<<20) // 1 MiB limit
+	var payload ingest.SDRPushPayload
+	if derr := json.NewDecoder(r.Body).Decode(&payload); derr != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid json payload"})
+		return
+	}
+
+	res, err := s.deps.Ingest.IngestSDRBatch(r.Context(), payload)
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		return
+	}
+	s.deps.Logger.InfoContext(r.Context(), "sdr batch ingested",
+		"principal", principal,
+		"accepted", res.Accepted,
+		"deduplicated", res.Deduplicated,
+		"clock_skew", res.ClockSkew,
+	)
+	s.deps.SSE.Broadcast("sdr_ingest", res)
+	writeJSON(w, http.StatusOK, res)
+}
+
+func (s *Server) handleWebSDRCheck(w http.ResponseWriter, r *http.Request) {
+	if s.deps.WebSDR == nil || !s.deps.WebSDR.Enabled() {
+		writeJSON(w, http.StatusForbidden, map[string]string{
+			"error": "websdr opt-in is disabled (set HF_PULSE_WEBSDR_ENABLED=true to enable on-demand checks)",
+		})
+		return
+	}
+	var req struct {
+		FreqKHz float64 `json:"freq_khz"`
+		Mode    string  `json:"mode"`
+		Grid    string  `json:"grid"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid json"})
+		return
+	}
+	obs, err := s.deps.WebSDR.Check(r.Context(), req.FreqKHz, req.Mode, req.Grid)
+	if err != nil {
+		writeJSON(w, http.StatusBadGateway, map[string]string{"error": err.Error()})
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"observation": obs,
+		"ref_url":     s.deps.WebSDR.ReferenceURL(req.FreqKHz, req.Mode),
+	})
+}
+
+func (s *Server) handleSSE(w http.ResponseWriter, r *http.Request) {
+	flusher, ok := w.(http.Flusher)
+	if !ok {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "streaming unsupported"})
+		return
+	}
+	w.Header().Set("Content-Type", "text/event-stream")
+	w.Header().Set("Cache-Control", "no-cache")
+	w.Header().Set("Connection", "keep-alive")
+
+	ch, unsub := s.deps.SSE.Subscribe()
+	defer unsub()
+
+	ticker := time.NewTicker(25 * time.Second)
+	defer ticker.Stop()
+
+	_, _ = fmt.Fprintf(w, "event: ready\ndata: {\"status\":\"connected\"}\n\n")
+	flusher.Flush()
+
+	for {
+		select {
+		case <-r.Context().Done():
+			return
+		case msg, open := <-ch:
+			if !open {
+				return
+			}
+			_, _ = fmt.Fprintf(w, "event: update\ndata: %s\n\n", msg)
+			flusher.Flush()
+		case <-ticker.C:
+			_, _ = fmt.Fprintf(w, "event: heartbeat\ndata: {\"time\":%q}\n\n", time.Now().UTC().Format(time.RFC3339))
+			flusher.Flush()
+		}
+	}
+}
+
+func writeJSON(w http.ResponseWriter, statusCode int, v any) {
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.WriteHeader(statusCode)
+	_ = json.NewEncoder(w).Encode(v)
+}
+
+func parseIntDefault(raw string, def int) int {
+	if strings.TrimSpace(raw) == "" {
+		return def
+	}
+	v, err := strconv.Atoi(raw)
+	if err != nil {
+		return def
+	}
+	return v
+}
+
+func parseFloatDefault(raw string, def float64) float64 {
+	if strings.TrimSpace(raw) == "" {
+		return def
+	}
+	v, err := strconv.ParseFloat(raw, 64)
+	if err != nil {
+		return def
+	}
+	return v
+}

@@ -1,121 +1,63 @@
-#!/usr/bin/env bash
-# Copyright 2026 [Copyright Holder]
+#!/bin/bash
+# Copyright 2026 hf-pulse Contributors
 # Licensed under the Apache License, Version 2.0 (the "License");
 
 set -euo pipefail
 
-CYAN='\033[0;36m'
-GREEN='\033[0;32m'
-YELLOW='\033[1;33m'
-RED='\033[0;31m'
-NC='\033[0m'
-
-echo -e "${CYAN}================================================================${NC}"
-echo -e "${CYAN}   Go Template Standalone SQLite (No-Docker) E2E Test Suite     ${NC}"
-echo -e "${CYAN}================================================================${NC}"
-
-WORK_DIR=$(mktemp -d -t template-sqlite-e2e-XXXXXX)
-BACKUP_DIR="$WORK_DIR/backups"
-mkdir -p "$BACKUP_DIR"
-
-SERVER_PORT=18080
-SERVER_PID=""
+TMPDIR_E2E=$(mktemp -d)
+DB_FILE="$TMPDIR_E2E/e2e.db"
+PORT=18081
+API_URL="http://127.0.0.1:${PORT}"
 
 cleanup() {
-    echo -e "\n${YELLOW}===> [E2E Cleanup] Stopping test server and removing temp files...${NC}"
-    if [ -n "$SERVER_PID" ] && kill -0 "$SERVER_PID" > /dev/null 2>&1; then
-        kill "$SERVER_PID" > /dev/null 2>&1 || true
-    fi
-    rm -rf "$WORK_DIR"
-    echo -e "${GREEN}===> [E2E Cleanup] Cleanup complete.${NC}"
+  if [ -n "${API_PID:-}" ]; then
+    kill "$API_PID" 2>/dev/null || true
+    wait "$API_PID" 2>/dev/null || true
+  fi
+  rm -rf "$TMPDIR_E2E"
 }
-trap cleanup EXIT INT TERM
+trap cleanup EXIT
 
-# 1. Compile binary
-echo -e "\n${YELLOW}[Step 1/6] Compiling binary (bin/app)...${NC}"
-go build -o "$WORK_DIR/app" ./cmd/app
-echo -e "${GREEN}Binary compiled successfully.${NC}"
+HF_PULSE_LISTEN_ADDR="127.0.0.1:${PORT}" \
+HF_PULSE_PPROF_ADDR="" \
+HF_PULSE_DB_PATH="$DB_FILE" \
+HF_PULSE_INGEST_TOKENS="e2e-sdr-token:ingest:sdr" \
+  ./bin/api >/dev/null 2>&1 &
+API_PID=$!
 
-# 2. Start server
-echo -e "\n${YELLOW}[Step 2/6] Starting Standalone API Server on port ${SERVER_PORT}...${NC}"
-PORT="$SERVER_PORT" \
-DATABASE_DRIVER="sqlite3" \
-DATABASE_DSN="file:$WORK_DIR/app.db?cache=shared&mode=rwc&_pragma=foreign_keys(1)&_pragma=journal_mode(WAL)&_pragma=busy_timeout(5000)" \
-BACKUP_DIR="$BACKUP_DIR" \
-    "$WORK_DIR/app" server --port "$SERVER_PORT" > "$WORK_DIR/server.log" 2>&1 &
-SERVER_PID=$!
-
-# 3. Wait for Healthz and Readyz
-echo -e "\n${YELLOW}[Step 3/6] Waiting for server health and readiness probes...${NC}"
-for i in {1..30}; do
-    if curl -sf "http://127.0.0.1:${SERVER_PORT}/v1/system/healthz" > /dev/null 2>&1; then
-        echo -e "${GREEN}Server is ONLINE and HEALTHY!${NC}"
-        break
-    fi
-    if [ "$i" -eq 30 ]; then
-        echo -e "${RED}Server failed to start in time. Logs:${NC}"
-        cat "$WORK_DIR/server.log"
-        exit 1
-    fi
-    sleep 0.5
+for i in $(seq 1 30); do
+  if curl -sf "${API_URL}/v1/healthz" >/dev/null 2>&1; then
+    break
+  fi
+  sleep 0.2
 done
 
-curl -sf "http://127.0.0.1:${SERVER_PORT}/v1/system/readyz" > /dev/null
-echo -e "${GREEN}Readiness probe /v1/system/readyz verified (READY).${NC}"
+echo "1) Checking /v1/healthz..."
+curl -sf "${API_URL}/v1/healthz" | grep -q '"status":"ok"'
 
-# 4. Authentication Flow (Login & /users/me)
-echo -e "\n${YELLOW}[Step 4/6] Testing Authentication & Bearer Token Flow...${NC}"
-LOGIN_RESP=$(curl -sf -X POST "http://127.0.0.1:${SERVER_PORT}/v1/login" \
+echo "2) Checking degraded mode on /v1/map/paths (AC-1)..."
+curl -sf "${API_URL}/v1/map/paths?window=15m&zoom=3" | grep -q '"degraded":true'
+
+echo "3) Checking authenticated SDR ingest & deduplication (AC-3 & AC-4)..."
+NOW_RFC=$(date -u +"%Y-%m-%dT%H:%M:%SZ")
+PAYLOAD="{\"node\":{\"node_id\":\"e2e-sdr-1\",\"grid\":\"PM95\",\"online\":true,\"last_heartbeat_at\":\"${NOW_RFC}\",\"noise_floor_dbm\":-118,\"occupancy_pct\":12.5},\"observations\":[{\"source_id\":\"e2e-sdr-1\",\"source_type\":\"sdr\",\"observed_at\":\"${NOW_RFC}\",\"tx_callsign\":\"JA1ABC\",\"rx_callsign\":\"E2ESDR\",\"tx_grid\":\"PM95\",\"rx_grid\":\"CM87\",\"freq_khz\":14074,\"mode\":\"FT8\",\"snr\":-4}]}"
+
+curl -sf -X POST "${API_URL}/v1/ingest/sdr" \
+  -H "Authorization: Bearer e2e-sdr-token" \
   -H "Content-Type: application/json" \
-  -d '{"username": "admin", "password": "admin-pass"}')
-TOKEN=$(echo "$LOGIN_RESP" | grep -o '"token":"[^"]*' | cut -d'"' -f4)
-if [ -z "$TOKEN" ]; then
-    echo -e "${RED}Failed to extract JWT token from login response!${NC}"
-    exit 1
-fi
-echo "  - Successfully logged in as admin. Token: ${TOKEN:0:15}..."
+  -d "$PAYLOAD" | grep -q '"accepted":1'
 
-# Access protected /v1/users/me
-USER_RESP=$(curl -sf -X GET "http://127.0.0.1:${SERVER_PORT}/v1/users/me" \
-  -H "Authorization: Bearer ${TOKEN}")
-echo "  - User profile verified: $USER_RESP"
-
-# 5. Backup Creation, Download & Verification
-echo -e "\n${YELLOW}[Step 5/6] Testing Full SQLite Backup Creation & Archive Download...${NC}"
-BACKUP_RESP=$(curl -sf -X POST "http://127.0.0.1:${SERVER_PORT}/v1/system/backups")
-echo "  - Backup API response: $BACKUP_RESP"
-BACKUP_FILE=$(echo "$BACKUP_RESP" | grep -o '"filename":"[^"]*' | cut -d'"' -f4)
-DOWNLOAD_URL=$(echo "$BACKUP_RESP" | grep -o '"download_url":"[^"]*' | cut -d'"' -f4)
-
-DOWNLOAD_PATH="$WORK_DIR/downloaded_backup.tar.gz"
-curl -sf "http://127.0.0.1:${SERVER_PORT}${DOWNLOAD_URL}" -o "$DOWNLOAD_PATH"
-
-echo "  - Validating archive contents:"
-tar -tzf "$DOWNLOAD_PATH" | sed 's/^/    /'
-
-# 6. Database Restore & Retention Purge
-echo -e "\n${YELLOW}[Step 6/6] Testing Database Restore & Retention Purge...${NC}"
-RESTORE_RESP=$(curl -sf -X POST "http://127.0.0.1:${SERVER_PORT}/v1/system/restores" \
+curl -sf -X POST "${API_URL}/v1/ingest/sdr" \
+  -H "Authorization: Bearer e2e-sdr-token" \
   -H "Content-Type: application/json" \
-  -d "{\"archive_path\": \"${BACKUP_FILE}\"}")
-echo "  - Restore response: $RESTORE_RESP"
+  -d "$PAYLOAD" | grep -q '"deduplicated":1'
 
-# Verify admin is still accessible
-curl -sf -X GET "http://127.0.0.1:${SERVER_PORT}/v1/users/me" \
-  -H "Authorization: Bearer ${TOKEN}" > /dev/null
-echo "  - Verified authenticated access intact after restore"
+echo "4) Checking SDR path & node visibility on /v1/map/paths & /v1/map/nodes..."
+curl -sf "${API_URL}/v1/map/paths?band=20m&window=15m&zoom=4" | grep -q '"PM95"'
+curl -sf "${API_URL}/v1/map/nodes?source_type=sdr" | grep -q '"e2e-sdr-1"'
 
-# Test Purge
-PURGE_RESP=$(curl -sf -X POST "http://127.0.0.1:${SERVER_PORT}/v1/system/purge" \
-  -H "Content-Type: application/json" \
-  -d '{"retention_days": 30}')
-echo "  - Purge response: $PURGE_RESP"
+echo "5) Checking /v1/predict and /v1/status..."
+curl -sf "${API_URL}/v1/predict?tx_grid=PM95&rx_grid=CM87&power_w=100&antenna=yagi" | grep -q '"source_type":"model"'
+curl -sf "${API_URL}/v1/status?callsign=JA1ABC&window=15m" | grep -q '"active":true'
 
-echo -e "\n${GREEN}========================================================================${NC}"
-echo -e "${GREEN} ✅ ALL SQLITE (NO-DOCKER) E2E TESTS PASSED SUCCESSFULLY!                ${NC}"
-echo -e "${GREEN}    - Standalone SQLite DB: Operational without Docker                  ${NC}"
-echo -e "${GREEN}    - Healthz & Readyz Probes: Verified                                 ${NC}"
-echo -e "${GREEN}    - Authentication & Protected API: Verified                          ${NC}"
-echo -e "${GREEN}    - Backup & Transactional Restore: Verified                          ${NC}"
-echo -e "${GREEN}    - Data Retention Purge: Verified                                    ${NC}"
-echo -e "${GREEN}========================================================================${NC}"
+echo "✅ Standalone SQLite E2E passed!"
