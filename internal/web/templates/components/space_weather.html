@@ -1,0 +1,9 @@
+<span class="badge{{if .SpaceWeather.Stale}} warn{{end}}">SFI {{printf "%.0f" .SpaceWeather.SFI}}{{if .SpaceWeather.Stale}} (stale){{end}}</span>
+<span class="badge{{if ge .SpaceWeather.KIndex 5.0}} bad{{end}}">Kp {{printf "%.1f" .SpaceWeather.KIndex}}{{if ne .SpaceWeather.StormAlert "none"}} ({{.SpaceWeather.StormAlert}}){{end}}</span>
+<span class="badge">last_spot_age {{.LastSpotAgeLabel}}</span>
+<span class="badge" id="pathCountBadge">{{.PathCount}} paths</span>
+
+<div class="degraded-corner{{if not .Degraded}} hidden{{end}}" id="degradedBanner" hx-swap-oob="true">
+  <strong>degraded: true</strong>
+  <span id="degradedDetail">last_spot_age_sec: {{.LastSpotAgeLabel}}</span>
+</div>

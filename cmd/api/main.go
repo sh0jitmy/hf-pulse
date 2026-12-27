@@ -14,12 +14,13 @@
 //
 // Author: sh0jitmy
 
-// Command api runs the hf-pulse HTTP REST/SSE API, Map LOD server, and embedded Radar UI.
+// Command api runs the hf-pulse HTTP REST/SSE API, Map LOD server, and Zero-npm HTMX Radar UI.
 package main
 
 import (
 	"context"
 	"errors"
+	"flag"
 	"net/http"
 	"net/http/pprof"
 	"os"
@@ -39,13 +40,31 @@ import (
 	"github.com/sh0jitmy/hf-pulse/internal/platform/telemetry"
 	"github.com/sh0jitmy/hf-pulse/internal/storage/sqlite"
 	"github.com/sh0jitmy/hf-pulse/internal/version"
+	"github.com/sh0jitmy/hf-pulse/internal/web"
 )
 
 func main() {
+	ssgExportDir := flag.String("ssg-export", "", "export standalone HTMX static site to directory and exit")
+	flag.Parse()
+
 	cfg := config.Load()
 	logger := telemetry.NewLogger(cfg.LogLevel)
-	metrics := telemetry.NewMetrics()
 
+	if *ssgExportDir != "" {
+		uiSrv, err := web.NewUIServer(web.Dependencies{})
+		if err != nil {
+			logger.Error("failed to initialize ui server for ssg", "err", err)
+			os.Exit(1)
+		}
+		if err := uiSrv.ExportStaticSite(*ssgExportDir, web.PageData{}); err != nil {
+			logger.Error("failed to export static site", "dir", *ssgExportDir, "err", err)
+			os.Exit(1)
+		}
+		logger.Info("exported static site", "dir", *ssgExportDir, "version", version.Version)
+		return
+	}
+
+	metrics := telemetry.NewMetrics()
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
@@ -64,16 +83,27 @@ func main() {
 	statusSvc := status.NewService(repo, predSvc, metrics, cfg.StaleAfter)
 	ingestSvc := ingest.NewService(repo, nil, nil, logger, metrics)
 
-	srv := api.NewServer(api.Dependencies{
+	uiSrv, err := web.NewUIServer(web.Dependencies{
 		MapQuery: mapSvc,
 		Predict:  predSvc,
 		Status:   statusSvc,
-		Ingest:   ingestSvc,
-		WebSDR:   websdrChecker,
-		Auth:     auth.NewAuthenticator(cfg.IngestTokens),
-		Limiter:  ratelimit.NewKeyedLimiter(cfg.QueryRatePerSec, cfg.QueryBurst),
-		Metrics:  metrics,
-		Logger:   logger,
+	})
+	if err != nil {
+		logger.Error("failed to initialize htmx ui server", "err", err)
+		os.Exit(1)
+	}
+
+	srv := api.NewServer(api.Dependencies{
+		MapQuery:  mapSvc,
+		Predict:   predSvc,
+		Status:    statusSvc,
+		Ingest:    ingestSvc,
+		WebSDR:    websdrChecker,
+		Auth:      auth.NewAuthenticator(cfg.IngestTokens),
+		Limiter:   ratelimit.NewKeyedLimiter(cfg.QueryRatePerSec, cfg.QueryBurst),
+		Metrics:   metrics,
+		Logger:    logger,
+		UIHandler: uiSrv.Handler(),
 	})
 
 	httpSrv := &http.Server{
@@ -106,7 +136,7 @@ func main() {
 	}
 
 	go func() {
-		logger.Info("hf-pulse api listening", "addr", cfg.ListenAddr, "version", version.Version)
+		logger.Info("hf-pulse api + htmx radar ui listening", "addr", cfg.ListenAddr, "version", version.Version)
 		if serr := httpSrv.ListenAndServe(); serr != nil && !errors.Is(serr, http.ErrServerClosed) {
 			logger.Error("http server failed", "err", serr)
 			stop()

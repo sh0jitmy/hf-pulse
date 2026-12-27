@@ -1,0 +1,86 @@
+{{define "content"}}
+<canvas id="radarCanvas" aria-label="HF Propagation Live Radar Map"></canvas>
+
+<header class="floating-top">
+  <div class="bar">
+    <span class="brand"><span class="brand-dot"></span>HF-PULSE</span>
+    <form class="search-form"
+          hx-get="/ui/components/search"
+          hx-target="#drawerContent"
+          hx-swap="innerHTML">
+      <input type="hidden" id="searchWindowInput" name="window" value="15m" />
+      <input id="searchInput" name="q" type="text" placeholder="Callsign / Grid / Freq kHz" size="22" autocomplete="off" />
+      <select id="bandSelect" name="band" aria-label="HF Band">
+        <option value="">All Bands</option>
+        <option value="80m">80m</option>
+        <option value="60m">60m</option>
+        <option value="40m">40m</option>
+        <option value="30m">30m</option>
+        <option value="20m">20m</option>
+        <option value="17m">17m</option>
+        <option value="15m">15m</option>
+        <option value="12m">12m</option>
+        <option value="10m">10m</option>
+      </select>
+      <select id="modeSelect" name="mode" aria-label="Mode">
+        <option value="">All Modes</option>
+        <option value="FT8">FT8</option>
+        <option value="CW">CW</option>
+        <option value="WSPR">WSPR</option>
+        <option value="SSB">SSB</option>
+      </select>
+      <button type="submit" class="primary">Search</button>
+    </form>
+    <button type="button"
+            hx-get="/ui/components/predict?tx_grid=PM95&rx_grid=CM87&power_w=100&antenna=yagi"
+            hx-target="#drawerContent"
+            hx-swap="innerHTML">Predict</button>
+    <button type="button" id="zoomInBtn" title="Zoom In">+</button>
+    <button type="button" id="zoomOutBtn" title="Zoom Out">-</button>
+    <button type="button" id="resetViewBtn" title="Reset View">Reset</button>
+  </div>
+
+  <div class="bar"
+       id="spaceWeatherBar"
+       hx-get="/ui/components/space-weather"
+       hx-trigger="load, every 30s"
+       hx-swap="innerHTML">
+    <span class="badge">SFI {{printf "%.0f" .InitialSpaceWeather.SFI}}{{if .InitialSpaceWeather.Stale}} (stale){{end}}</span>
+    <span class="badge">Kp {{printf "%.1f" .InitialSpaceWeather.KIndex}}</span>
+    <span class="badge" id="pathCountBadge">0 paths · z3</span>
+  </div>
+</header>
+
+<aside class="layers-panel" aria-label="Map Layers">
+  <div class="layers-title">Radar Layers</div>
+  <label><input type="checkbox" id="layerPaths" checked /> Paths (Great-Circle)</label>
+  <label><input type="checkbox" id="layerDensity" checked /> Spots / Density</label>
+  <label><input type="checkbox" id="layerTerminator" checked /> Solar Greyline</label>
+  <label><input type="checkbox" id="layerNodes" checked /> SDR Nodes (Append)</label>
+  <label><input type="checkbox" id="layerLocal" checked /> Local Presence</label>
+  <div class="muted-note" style="margin-top:4px;">v{{.Version}} · Zero-npm HTMX</div>
+</aside>
+
+<nav class="floating-bottom" id="windowBar" aria-label="Time Window">
+  <span class="muted-note" style="margin-right:4px;">Window:</span>
+  <button type="button" data-window="5m">5m</button>
+  <button type="button" data-window="15m" class="active">15m</button>
+  <button type="button" data-window="60m">60m</button>
+  <button type="button" data-window="24h">24h</button>
+</nav>
+
+<div class="degraded-corner{{if not .InitialDegraded}} hidden{{end}}" id="degradedBanner">
+  <strong>degraded: true</strong>
+  <span id="degradedDetail">last_spot_age_sec: {{.InitialLastSpotAge}}</span>
+</div>
+
+<section class="drawer" id="detailDrawer" aria-label="Detail Drawer">
+  <div class="drawer-header">
+    <h3>Inspector</h3>
+    <button type="button" onclick="document.getElementById('detailDrawer').classList.remove('open')">Close</button>
+  </div>
+  <div id="drawerContent">
+    <p class="muted-note">Click a path or SDR node on the radar map, search by callsign/frequency, or open Predict.</p>
+  </div>
+</section>
+{{end}}

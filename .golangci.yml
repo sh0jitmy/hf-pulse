@@ -93,6 +93,16 @@ linters:
               desc: "API layer must never import connector directly"
             - pkg: "github.com/sh0jitmy/hf-pulse/internal/storage"
               desc: "API layer must depend on app/contract, not concrete storage"
+        web-layer:
+          files:
+            - "**/internal/web/**/*.go"
+            - "**/internal/web/*.go"
+            - "!$test"
+          deny:
+            - pkg: "github.com/sh0jitmy/hf-pulse/internal/connector"
+              desc: "Web UI layer must never import connector directly"
+            - pkg: "github.com/sh0jitmy/hf-pulse/internal/storage"
+              desc: "Web UI layer must depend on app services, not concrete storage"
         storage-layer:
           files:
             - "**/internal/storage/**/*.go"

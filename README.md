@@ -27,7 +27,8 @@ hf-pulse/
 │   ├── connector/           # noaaswpc, rbn, pskreporter, wspr, websdr (opt-in, default disabled)
 │   ├── app/                 # ingest, mapquery, status, predict use cases
 │   ├── storage/sqlite/      # PureGo SQLite (WAL + idempotent upserts + Outbox)
-│   ├── api/                 # REST/SSE handlers + embedded Radar UI prototype (ui/index.html)
+│   ├── api/                 # REST/SSE handlers
+│   ├── web/                 # Zero-npm Go + HTMX standalone Radar UI (//go:embed, html/template, SSG)
 │   └── platform/            # config, cache, ratelimit, telemetry (slog/Prometheus/OTel), auth (mTLS/Bearer RBAC)
 └── deploy/                  # systemd units, Grafana/VictoriaMetrics, Dewy templates
 ```

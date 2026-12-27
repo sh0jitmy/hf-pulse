@@ -20,10 +20,8 @@
 package api
 
 import (
-	"embed"
 	"encoding/json"
 	"fmt"
-	"io/fs"
 	"log/slog"
 	"net"
 	"net/http"
@@ -46,21 +44,19 @@ import (
 	"github.com/sh0jitmy/hf-pulse/internal/version"
 )
 
-//go:embed ui/*
-var uiFS embed.FS
-
 // Dependencies groups application services required by the HTTP server.
 type Dependencies struct {
-	MapQuery *mapquery.Service
-	Predict  *predict.Service
-	Status   *status.Service
-	Ingest   *ingest.Service
-	WebSDR   contract.WebSDRChecker
-	Auth     *auth.Authenticator
-	Limiter  *ratelimit.KeyedLimiter
-	Metrics  *telemetry.Metrics
-	Logger   *slog.Logger
-	SSE      *SSEHub
+	MapQuery  *mapquery.Service
+	Predict   *predict.Service
+	Status    *status.Service
+	Ingest    *ingest.Service
+	WebSDR    contract.WebSDRChecker
+	Auth      *auth.Authenticator
+	Limiter   *ratelimit.KeyedLimiter
+	Metrics   *telemetry.Metrics
+	Logger    *slog.Logger
+	SSE       *SSEHub
+	UIHandler http.Handler
 }
 
 // Server wraps the HTTP handler mux and dependencies.
@@ -113,10 +109,8 @@ func (s *Server) registerRoutes() {
 		s.mux.Handle("GET /metrics", promhttp.HandlerFor(s.deps.Metrics.Registry, promhttp.HandlerOpts{}))
 	}
 
-	sub, err := fs.Sub(uiFS, "ui")
-	if err == nil {
-		fileServer := http.FileServer(http.FS(sub))
-		s.mux.Handle("GET /", fileServer)
+	if s.deps.UIHandler != nil {
+		s.mux.Handle("/", s.deps.UIHandler)
 	}
 }
 

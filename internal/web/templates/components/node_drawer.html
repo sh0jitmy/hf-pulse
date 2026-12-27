@@ -1,0 +1,17 @@
+{{if not .Found}}
+<p class="muted-note">Receiver node "{{.NodeID}}" not found.</p>
+{{else}}
+<div class="section-title">Receiver Node Telemetry (Append)</div>
+<div class="kv"><span>Node ID</span><strong>{{.Node.NodeID}}</strong></div>
+<div class="kv"><span>Source Type</span><span class="badge sdr">{{.Node.SourceType}}</span></div>
+<div class="kv"><span>Grid Locator</span><span>{{.Node.Grid}}</span></div>
+<div class="kv"><span>Status</span><span class="badge {{if .Node.Online}}good{{else}}bad{{end}}">{{if .Node.Online}}ONLINE{{else}}OFFLINE{{end}}</span></div>
+<div class="kv"><span>Last Heartbeat</span><span>{{.HeartbeatText}}</span></div>
+<div class="kv"><span>Noise Floor</span><span>{{printf "%.1f" .Node.NoiseFloorDBm}} dBm</span></div>
+<div class="kv"><span>Band Occupancy</span><span>{{printf "%.1f" .Node.OccupancyPct}}%</span></div>
+<div class="kv"><span>Clock Skew Suspect</span><span class="badge {{if .Node.ClockSkewSuspect}}warn{{else}}good{{end}}">{{.Node.ClockSkewSuspect}}</span></div>
+{{if .Node.WebSDRURL}}
+<div class="section-title">WebSDR Link</div>
+<p><a href="{{.Node.WebSDRURL}}" target="_blank" rel="noopener noreferrer">{{.Node.WebSDRURL}} ↗</a></p>
+{{end}}
+{{end}}

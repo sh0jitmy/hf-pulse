@@ -1,0 +1,42 @@
+<div class="section-title">HF Propagation Predictor (source_type=model)</div>
+<form class="predict-form"
+      hx-get="/ui/components/predict"
+      hx-target="#drawerContent"
+      hx-swap="innerHTML">
+  <input name="tx_grid" value="{{.TXGrid}}" placeholder="TX Grid (e.g. PM95)" />
+  <input name="rx_grid" value="{{.RXGrid}}" placeholder="RX Grid (e.g. CM87)" />
+  <input name="power_w" type="number" step="10" value="{{printf "%.0f" .PowerW}}" placeholder="Power (W)" />
+  <select name="antenna">
+    <option value="dipole"{{if eq .Antenna "dipole"}} selected{{end}}>Dipole</option>
+    <option value="yagi"{{if eq .Antenna "yagi"}} selected{{end}}>Yagi</option>
+    <option value="vertical"{{if eq .Antenna "vertical"}} selected{{end}}>Vertical</option>
+    <option value="efhw"{{if eq .Antenna "efhw"}} selected{{end}}>EFHW</option>
+  </select>
+  <button type="submit" class="primary">Calculate Propagation</button>
+</form>
+
+{{if .ErrorMsg}}
+<p class="badge bad">{{.ErrorMsg}}</p>
+{{else if .Result}}
+<div class="kv"><span>Distance / Bearing</span><span>{{printf "%.0f" .Result.DistanceKM}} km / {{printf "%.0f" .Result.BearingDeg}}°</span></div>
+<div class="kv"><span>MUF / LUF</span><span>{{printf "%.1f" .Result.MUF}} / {{printf "%.1f" .Result.LUF}} MHz</span></div>
+<div class="kv"><span>Model</span><span class="badge model">{{.Result.ModelVersion}}</span></div>
+<div class="kv"><span>Space Weather</span><span>SFI {{printf "%.0f" .Result.SpaceWeather.SFI}} · Kp {{printf "%.1f" .Result.SpaceWeather.KIndex}}{{if .Result.SpaceWeather.Stale}} (stale){{end}}</span></div>
+
+<table class="band-table">
+  <thead>
+    <tr><th>Band</th><th>SNR</th><th>Conf</th><th>Delay</th><th>State</th></tr>
+  </thead>
+  <tbody>
+  {{range .Result.Bands}}
+    <tr>
+      <td><strong>{{.Band}}</strong></td>
+      <td>{{printf "%.1f" .SNR}} dB</td>
+      <td>{{printf "%.0f" (mul100 .Confidence)}}%</td>
+      <td>{{printf "%.2f" .MultipathDelayMS}} ms</td>
+      <td><span class="badge {{if .Open}}good{{else}}warn{{end}}">{{if .Open}}OPEN{{else}}CLOSED{{end}}</span></td>
+    </tr>
+  {{end}}
+  </tbody>
+</table>
+{{end}}

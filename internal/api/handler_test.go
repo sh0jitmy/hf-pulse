@@ -40,6 +40,7 @@ import (
 	"github.com/sh0jitmy/hf-pulse/internal/platform/ratelimit"
 	"github.com/sh0jitmy/hf-pulse/internal/platform/telemetry"
 	"github.com/sh0jitmy/hf-pulse/internal/storage/sqlite"
+	"github.com/sh0jitmy/hf-pulse/internal/web"
 )
 
 func newTestServer(t *testing.T) (*httptest.Server, *sqlite.Repository) {
@@ -57,15 +58,23 @@ func newTestServer(t *testing.T) (*httptest.Server, *sqlite.Repository) {
 	statusSvc := status.NewService(repo, predSvc, metrics, 10*time.Minute)
 	ingestSvc := ingest.NewService(repo, nil, nil, nil, metrics)
 
-	srv := api.NewServer(api.Dependencies{
+	uiSrv, err := web.NewUIServer(web.Dependencies{
 		MapQuery: mapSvc,
 		Predict:  predSvc,
 		Status:   statusSvc,
-		Ingest:   ingestSvc,
-		WebSDR:   ws,
-		Auth:     auth.NewAuthenticator(map[string]string{"secret-sdr-token": "ingest:sdr"}),
-		Limiter:  ratelimit.NewKeyedLimiter(100, 200),
-		Metrics:  metrics,
+	})
+	require.NoError(t, err)
+
+	srv := api.NewServer(api.Dependencies{
+		MapQuery:  mapSvc,
+		Predict:   predSvc,
+		Status:    statusSvc,
+		Ingest:    ingestSvc,
+		WebSDR:    ws,
+		Auth:      auth.NewAuthenticator(map[string]string{"secret-sdr-token": "ingest:sdr"}),
+		Limiter:   ratelimit.NewKeyedLimiter(100, 200),
+		Metrics:   metrics,
+		UIHandler: uiSrv.Handler(),
 	})
 	ts := httptest.NewServer(srv.Handler())
 	t.Cleanup(ts.Close)
