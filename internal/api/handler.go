@@ -33,6 +33,7 @@ import (
 
 	"github.com/prometheus/client_golang/prometheus/promhttp"
 
+	apispec "github.com/sh0jitmy/hf-pulse/api"
 	"github.com/sh0jitmy/hf-pulse/internal/app/ingest"
 	"github.com/sh0jitmy/hf-pulse/internal/app/mapquery"
 	"github.com/sh0jitmy/hf-pulse/internal/app/predict"
@@ -47,9 +48,6 @@ import (
 
 //go:embed ui/*
 var uiFS embed.FS
-
-//go:embed openapi.yaml
-var openapiSpec []byte
 
 // Dependencies groups application services required by the HTTP server.
 type Dependencies struct {
@@ -154,7 +152,7 @@ func (s *Server) handleHealthz(w http.ResponseWriter, _ *http.Request) {
 func (s *Server) handleOpenAPI(w http.ResponseWriter, _ *http.Request) {
 	w.Header().Set("Content-Type", "application/yaml; charset=utf-8")
 	w.WriteHeader(http.StatusOK)
-	_, _ = w.Write(openapiSpec)
+	_, _ = w.Write(apispec.OpenAPISpec)
 }
 
 func (s *Server) handleMapPaths(w http.ResponseWriter, r *http.Request) {

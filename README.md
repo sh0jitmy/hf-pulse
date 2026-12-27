@@ -15,6 +15,8 @@ HF propagation prediction, external spot aggregation, and Radar-style live band 
 
 ```text
 hf-pulse/
+├── api/
+│   └── openapi.yaml         # OpenAPI 3.1 仕様（Spectral 検証対象・埋め込み配信）
 ├── cmd/
 │   ├── api/                 # HTTP API (REST/SSE) + Map LOD + Embedded Radar UI + Degraded responses
 │   ├── ingestor/            # External source worker (NOAA SWPC, RBN, PSKReporter, WSPR) + SQLite write
@@ -25,8 +27,8 @@ hf-pulse/
 │   ├── connector/           # noaaswpc, rbn, pskreporter, wspr, websdr (opt-in, default disabled)
 │   ├── app/                 # ingest, mapquery, status, predict use cases
 │   ├── storage/sqlite/      # PureGo SQLite (WAL + idempotent upserts + Outbox)
-│   ├── api/                 # openapi.yaml + REST/SSE handlers + embedded Radar UI (ui/index.html)
-│   └── platform/            # config, ratelimit, telemetry (slog/Prometheus/OTel), auth (mTLS/Bearer RBAC)
+│   ├── api/                 # REST/SSE handlers + embedded Radar UI prototype (ui/index.html)
+│   └── platform/            # config, cache, ratelimit, telemetry (slog/Prometheus/OTel), auth (mTLS/Bearer RBAC)
 └── deploy/                  # systemd units, Grafana/VictoriaMetrics, Dewy templates
 ```
 
