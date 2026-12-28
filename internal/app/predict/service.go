@@ -136,6 +136,20 @@ func (s *Service) LatestSpaceWeather(ctx context.Context) (domain.SpaceWeather, 
 	return s.currentSpaceWeatherAndMeta(ctx, time.Now().UTC())
 }
 
+// Predict24h computes a VOACAP-style 24-hour × HF-band propagation reliability matrix.
+func (s *Service) Predict24h(ctx context.Context, req domain.PredictionRequest) (domain.PropagationMatrix24h, domain.ResponseMeta, error) {
+	now := time.Now().UTC()
+	if req.Time.IsZero() {
+		req.Time = now
+	}
+	sw, meta := s.currentSpaceWeatherAndMeta(ctx, now)
+	mat, err := domain.Evaluate24hMatrix(req, sw, s.predictor.ModelVersion(), now)
+	if err != nil {
+		return domain.PropagationMatrix24h{}, meta, err
+	}
+	return mat, meta, nil
+}
+
 func (s *Service) currentSpaceWeatherAndMeta(ctx context.Context, now time.Time) (domain.SpaceWeather, domain.ResponseMeta) {
 	sw := domain.DefaultSpaceWeather(now)
 	if s.repo != nil {

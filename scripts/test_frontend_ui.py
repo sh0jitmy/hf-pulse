@@ -157,27 +157,31 @@ def verify_frontend():
         assert '"status":"ok"' in h
         html = http_get(f"{WEB_URL}/")
         for needle in [
-            'id="radarCanvas"',
+            'id="radarMap"',
+            '/static/vendor/leaflet/leaflet.min.js',
             '/static/js/htmx.min.js',
             '/static/js/radar_map.js',
-            'hx-get="/ui/components/space-weather"',
+            'hx-get="/ui/components/voacap-matrix"',
+            'hx-get="/ui/components/band-strip?window=15m"',
             'id="degradedBanner"',
             'id="detailDrawer"',
         ]:
             assert needle in html, f"Missing {needle} in SSR /"
-        return "HTTP 200 OK with Zero-npm HTMX layout, canvas, and live directives"
+        return "HTTP 200 OK with Leaflet map, VOACAP 24h dock, WebSDR band strip, and HTMX triggers"
 
-    check("SSR Radar Dashboard & Health", "HTTP GET", "/v1/healthz, /",
-          "SSR HTML with #radarCanvas, local htmx.min.js, and HTMX triggers", check_health_and_ssr)
+    check("SSR VOACAP + WebSDR Workbench", "HTTP GET", "/v1/healthz, /",
+          "SSR HTML with Leaflet #radarMap, VOACAP dock, WebSDR strip, and local HTMX", check_health_and_ssr)
 
     def check_assets():
         js = http_get(f"{WEB_URL}/static/js/htmx.min.js")
         assert "htmx" in js
+        lf = http_get(f"{WEB_URL}/static/vendor/leaflet/leaflet.min.js")
+        assert "Leaflet" in lf
         css = http_get(f"{WEB_URL}/static/css/radar.css")
-        assert "#radarCanvas" in css
+        assert "#radarMap" in css and ".voacap-matrix" in css
         rmap = http_get(f"{WEB_URL}/static/js/radar_map.js")
-        assert "LANDMASSES" in rmap
-        return "Local htmx.min.js, radar.css, and offline world landmass radar_map.js served"
+        assert "L.map(" in rmap
+        return "Local htmx.min.js, Leaflet 1.9.4, radar.css, and Leaflet radar_map.js served"
 
     check("Air-Gapped Static Assets", "Embedded FS", "/static/js/*, /static/css/*",
           "Zero-npm embedded JS/CSS assets served with HTTP 200", check_assets)
@@ -201,12 +205,28 @@ def verify_frontend():
 
     def check_path_drawer():
         html = http_get(f"{WEB_URL}/ui/components/path-drawer?tx_grid=PM95&rx_grid=CM87&band=20m&window=15m")
-        assert "Observed Path Facts" in html and "PM95" in html and "CM87" in html
+        assert "Observed HF Propagation Link" in html and "PM95" in html and "CM87" in html
         assert "Model Estimate Comparison" in html
-        return "Trans-Pacific PM95 → CM87 path facts + model estimate rendered"
+        return "Bidirectional PM95 ↔ CM87 link facts + model estimate rendered"
 
     check("Path Inspector Drawer (HTMX)", "HTMX Partial", "GET /ui/components/path-drawer",
-          "TX/RX Grid, SNR min/max/latest, and model estimate comparison", check_path_drawer)
+          "Bidirectional endpoints, SNR min/max/latest, and model estimate", check_path_drawer)
+
+    def check_voacap_matrix():
+        html = http_get(f"{WEB_URL}/ui/components/voacap-matrix?tx_grid=PM95&rx_grid=CM87&power_w=100&antenna=yagi")
+        assert "voacap-matrix" in html and "23Z" in html and "20m" in html
+        return "VOACAP 24-hour × HF-band reliability heatmap rendered"
+
+    check("VOACAP 24h Propagation Matrix (HTMX)", "HTMX Partial", "GET /ui/components/voacap-matrix",
+          "24-hour UTC × HF-band reliability heatmap", check_voacap_matrix)
+
+    def check_band_strip():
+        html = http_get(f"{WEB_URL}/ui/components/band-strip?window=15m")
+        assert "Live HF Band Activity" in html and "sdr-tokyo-01" in html and "ONLINE" in html
+        return "WebSDR-style HF band activity meters + receiver directory rendered"
+
+    check("WebSDR Band Activity & Receivers (HTMX)", "HTMX Partial", "GET /ui/components/band-strip",
+          "HF band activity meters and non-directional SDR/WebSDR receiver table", check_band_strip)
 
     def check_node_drawer():
         html = http_get(f"{WEB_URL}/ui/components/node-drawer?node_id=sdr-tokyo-01")
@@ -252,7 +272,7 @@ def capture_screenshot():
         "--disable-dev-shm-usage",
         "--hide-scrollbars",
         "--window-size=1920,1080",
-        "--virtual-time-budget=2000",
+        "--virtual-time-budget=4500",
         f"--screenshot={DASHBOARD_SCREENSHOT_PATH}",
         f"{WEB_URL}/?snapshot=1",
     ]

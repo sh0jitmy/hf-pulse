@@ -105,7 +105,126 @@ const (
 
 	roundOneDecimal  = 10.0
 	roundTwoDecimals = 100.0
+
+	hoursPerDay          = 24
+	relStrongThreshold   = 75
+	relGoodThreshold     = 50
+	relMarginalThreshold = 25
+	relWeakThreshold     = 10
+	relSNRFloorDB        = -26.0
+	relSNRSpanDB         = 34.0
 )
+
+// HourlyCell holds reliability (%) and SNR (dB) for a single UTC hour on one HF band.
+type HourlyCell struct {
+	HourUTC        int     `json:"hour_utc"`
+	ReliabilityPct int     `json:"reliability_pct"`
+	SNR            float64 `json:"snr"`
+	Open           bool    `json:"open"`
+	Tier           string  `json:"tier"` // strong, good, marginal, weak, closed
+}
+
+// BandHourlyRow represents one HF band across all 24 UTC hours (VOACAP-style matrix row).
+type BandHourlyRow struct {
+	Band    string       `json:"band"`
+	FreqMHz float64      `json:"freq_mhz"`
+	Cells   []HourlyCell `json:"cells"`
+}
+
+// PropagationMatrix24h is a VOACAP-style 24-hour × HF-band propagation chart.
+type PropagationMatrix24h struct {
+	SourceType   SourceType      `json:"source_type"`
+	ModelVersion string          `json:"model_version"`
+	TXGrid       string          `json:"tx_grid"`
+	RXGrid       string          `json:"rx_grid"`
+	DistanceKM   float64         `json:"distance_km"`
+	BearingDeg   float64         `json:"bearing_deg"`
+	CurrentHour  int             `json:"current_hour_utc"`
+	SpaceWeather SpaceWeather    `json:"space_weather"`
+	Rows         []BandHourlyRow `json:"rows"`
+}
+
+// Evaluate24hMatrix computes a VOACAP-style 24-hour × HF-band propagation reliability matrix
+// ordered from highest frequency (10m) down to lowest (80m).
+func Evaluate24hMatrix(req PredictionRequest, sw SpaceWeather, modelVersion string, now time.Time) (PropagationMatrix24h, error) {
+	baseDate := now.UTC()
+	if !req.Time.IsZero() {
+		baseDate = req.Time.UTC()
+	}
+	dayStart := time.Date(baseDate.Year(), baseDate.Month(), baseDate.Day(), 0, 0, 0, 0, time.UTC)
+
+	allBands := AllHFBands()
+	// VOACAP displays highest frequency (10m) at the top down to lowest (80m) at the bottom.
+	rows := make([]BandHourlyRow, len(allBands))
+	for i := range allBands {
+		b := allBands[len(allBands)-1-i]
+		rows[i] = BandHourlyRow{
+			Band:    b.Name,
+			FreqMHz: b.CenterMHz,
+			Cells:   make([]HourlyCell, hoursPerDay),
+		}
+	}
+
+	var firstRes PredictionResult
+	for h := 0; h < hoursPerDay; h++ {
+		hReq := req
+		hReq.Time = dayStart.Add(time.Duration(h) * time.Hour)
+		res, err := EvaluatePropagation(hReq, sw, modelVersion, now)
+		if err != nil {
+			return PropagationMatrix24h{}, err
+		}
+		if h == 0 {
+			firstRes = res
+		}
+		for i := range res.Bands {
+			bp := res.Bands[len(res.Bands)-1-i]
+			rel := estimateReliabilityPct(bp)
+			rows[i].Cells[h] = HourlyCell{
+				HourUTC:        h,
+				ReliabilityPct: rel,
+				SNR:            bp.SNR,
+				Open:           bp.Open,
+				Tier:           classifyReliabilityTier(rel),
+			}
+		}
+	}
+
+	return PropagationMatrix24h{
+		SourceType:   SourceTypeModel,
+		ModelVersion: modelVersion,
+		TXGrid:       firstRes.TXGrid,
+		RXGrid:       firstRes.RXGrid,
+		DistanceKM:   firstRes.DistanceKM,
+		BearingDeg:   firstRes.BearingDeg,
+		CurrentHour:  baseDate.Hour(),
+		SpaceWeather: sw,
+		Rows:         rows,
+	}, nil
+}
+
+func estimateReliabilityPct(bp BandPrediction) int {
+	snrNorm := math.Max(0, math.Min(1, (bp.SNR-relSNRFloorDB)/relSNRSpanDB))
+	rel := int(math.Round(snrNorm * bp.Confidence * roundTwoDecimals))
+	if !bp.Open && rel > relWeakThreshold {
+		rel = relWeakThreshold
+	}
+	return max(0, min(int(roundTwoDecimals), rel))
+}
+
+func classifyReliabilityTier(rel int) string {
+	switch {
+	case rel >= relStrongThreshold:
+		return "strong"
+	case rel >= relGoodThreshold:
+		return "good"
+	case rel >= relMarginalThreshold:
+		return "marginal"
+	case rel >= relWeakThreshold:
+		return "weak"
+	default:
+		return "closed"
+	}
+}
 
 // EvaluatePropagation computes band-by-band HF propagation estimates (SNR, confidence,
 // MUF/LUF, and multipath delay) using solar zenith, SFI, Kp, distance, power, and antenna gain.

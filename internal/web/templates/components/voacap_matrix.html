@@ -1,0 +1,40 @@
+{{if .ErrorMsg}}
+<p class="badge bad">{{.ErrorMsg}}</p>
+{{else if .Matrix}}
+<div class="voacap-meta">
+  <span><strong>{{.Matrix.TXGrid}} ↔ {{.Matrix.RXGrid}}</strong> · {{printf "%.0f" .Matrix.DistanceKM}} km · Short-Path Azimuth {{printf "%.0f" .Matrix.BearingDeg}}°</span>
+  <span>SFI <strong>{{printf "%.0f" .Matrix.SpaceWeather.SFI}}</strong> · Kp <strong>{{printf "%.1f" .Matrix.SpaceWeather.KIndex}}</strong> · Model <span class="badge model">{{.Matrix.ModelVersion}}</span></span>
+  <span class="legend">
+    <i class="cell-strong"></i>≥75%
+    <i class="cell-good"></i>50–74%
+    <i class="cell-marginal"></i>25–49%
+    <i class="cell-weak"></i>10–24%
+    <i class="cell-closed"></i>Closed
+  </span>
+</div>
+<div class="voacap-table-wrap">
+  <table class="voacap-matrix">
+    <thead>
+      <tr>
+        <th class="band-col">Band (MHz)</th>
+        {{range .Hours}}
+        <th class="{{if eq . $.Matrix.CurrentHour}}now-col{{end}}">{{printf "%02d" .}}Z</th>
+        {{end}}
+      </tr>
+    </thead>
+    <tbody>
+    {{range .Matrix.Rows}}
+      <tr>
+        <td class="band-col"><strong>{{.Band}}</strong> <span class="muted-note">{{printf "%.1f" .FreqMHz}}</span></td>
+        {{range .Cells}}
+        <td class="vcell cell-{{.Tier}}{{if eq .HourUTC $.Matrix.CurrentHour}} now-col{{end}}"
+            title="{{.HourUTC}}:00 UTC — Reliability {{.ReliabilityPct}}%, Est. SNR {{printf "%.1f" .SNR}} dB">
+          {{.ReliabilityPct}}
+        </td>
+        {{end}}
+      </tr>
+    {{end}}
+    </tbody>
+  </table>
+</div>
+{{end}}

@@ -79,7 +79,7 @@ jobs:
           for i in $(seq 1 10); do
             if curl -sfL "${PAGE_URL}" | grep -q 'hf-pulse'; then
               echo "✅ Root page OK: ${PAGE_URL}"
-              curl -sfL "${PAGE_URL}demo/index.html" | grep -q 'radarCanvas'
+              curl -sfL "${PAGE_URL}demo/index.html" | grep -q 'radarMap'
               echo "✅ SSG Demo OK: ${PAGE_URL}demo/index.html"
               curl -sfL "${PAGE_URL}e2e_tests.html" | grep -q 'html'
               echo "✅ E2E Report OK: ${PAGE_URL}e2e_tests.html"

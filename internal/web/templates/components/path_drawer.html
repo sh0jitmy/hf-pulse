@@ -1,16 +1,16 @@
 {{if not .Found}}
-<p class="muted-note">No active path found for {{.TXGrid}} → {{.RXGrid}} ({{.Band}}) in the {{.Window}} window.</p>
+<p class="muted-note">No active link found for {{.TXGrid}} ↔ {{.RXGrid}} ({{.Band}}) in the {{.Window}} window.</p>
 {{else}}
-<div class="section-title">Observed Path Facts</div>
-<div class="kv"><span>TX → RX Grid</span><strong>{{.Path.TXGrid4}} → {{.Path.RXGrid4}}</strong></div>
+<div class="section-title">Observed HF Propagation Link (Bidirectional)</div>
+<div class="kv"><span>Endpoints</span><strong>{{.Path.TXGrid4}} ↔ {{.Path.RXGrid4}}</strong></div>
 <div class="kv"><span>Band / Modes</span><span>{{.Path.Band}} / {{.ModesText}}</span></div>
 <div class="kv"><span>Source Types</span><span>{{range .Path.SourceTypes}}<span class="badge {{if eq (printf "%s" .) "sdr"}}sdr{{end}}">{{.}}</span> {{end}}</span></div>
 <div class="kv"><span>Observed At</span><span>{{.ObservedAtText}}</span></div>
-<div class="kv"><span>Spot Age</span><span>{{.Path.SpotAgeSec}}s</span></div>
+<div class="kv"><span>Observation Age</span><span>{{.Path.SpotAgeSec}}s</span></div>
 <div class="kv"><span>SNR (min / max / latest)</span><span>{{printf "%.1f" .Path.MinSNR}} / {{printf "%.1f" .Path.MaxSNR}} / {{printf "%.1f" .Path.LatestSNR}} dB</span></div>
-<div class="kv"><span>Spot Count</span><span>{{.Path.Count}}</span></div>
+<div class="kv"><span>Report Count</span><span>{{.Path.Count}}</span></div>
 {{if .Path.SampleTXCallsign}}
-<div class="kv"><span>Sample Callsigns</span><span>{{.Path.SampleTXCallsign}} → {{.Path.SampleRXCallsign}}</span></div>
+<div class="kv"><span>Reported Stations</span><span>{{.Path.SampleTXCallsign}} / {{.Path.SampleRXCallsign}}</span></div>
 {{end}}
 
 {{if .Path.Estimate}}
@@ -23,6 +23,6 @@
 
 {{if .Path.WebSDRRefURL}}
 <div class="section-title">WebSDR Reference (Opt-in)</div>
-<p><a href="{{.Path.WebSDRRefURL}}" target="_blank" rel="noopener noreferrer">Open WebSDR Receiver Link ↗</a></p>
+<p><a href="{{.Path.WebSDRRefURL}}" target="_blank" rel="noopener noreferrer">Listen on WebSDR Receiver ↗</a></p>
 {{end}}
 {{end}}

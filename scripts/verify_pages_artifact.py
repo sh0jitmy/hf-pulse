@@ -87,6 +87,8 @@ def verify(root):
     check_file_nonempty(root, os.path.join("demo", "static", "js", "htmx.min.js"), errors, min_bytes=1000)
     check_file_nonempty(root, os.path.join("demo", "static", "js", "radar_map.js"), errors, min_bytes=500)
     check_file_nonempty(root, os.path.join("demo", "static", "css", "radar.css"), errors, min_bytes=500)
+    check_file_nonempty(root, os.path.join("demo", "static", "vendor", "leaflet", "leaflet.min.js"), errors, min_bytes=50000)
+    check_file_nonempty(root, os.path.join("demo", "static", "vendor", "leaflet", "leaflet.min.css"), errors, min_bytes=5000)
 
     # 2. Validate embedded screenshot in index.html (catches Headless Chrome silent timeout)
     if index_path:
