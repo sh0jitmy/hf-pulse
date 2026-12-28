@@ -1,0 +1,197 @@
+// Copyright 2026 hf-pulse Contributors
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+//
+// Author: sh0jitmy
+
+package web_test
+
+import (
+	"context"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/sh0jitmy/hf-pulse/internal/app/mapquery"
+	"github.com/sh0jitmy/hf-pulse/internal/app/predict"
+	"github.com/sh0jitmy/hf-pulse/internal/app/status"
+	"github.com/sh0jitmy/hf-pulse/internal/connector/websdr"
+	"github.com/sh0jitmy/hf-pulse/internal/domain"
+	"github.com/sh0jitmy/hf-pulse/internal/platform/telemetry"
+	"github.com/sh0jitmy/hf-pulse/internal/storage/sqlite"
+	"github.com/sh0jitmy/hf-pulse/internal/web"
+)
+
+func newTestUIServer(t *testing.T) (*web.UIServer, *httptest.Server) {
+	t.Helper()
+	ctx := context.Background()
+
+	db, err := sqlite.Open(ctx, filepath.Join(t.TempDir(), "web.db"))
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = db.Close() })
+	repo := sqlite.NewRepository(db)
+
+	now := time.Now().UTC().Truncate(time.Second)
+	require.NoError(t, repo.SaveSpaceWeather(ctx, domain.SpaceWeather{
+		SourceID:   "noaa-swpc",
+		SFI:        168,
+		SSN:        118,
+		KIndex:     2.0,
+		AIndex:     8,
+		StormAlert: "none",
+		ObservedAt: now,
+		TTLSec:     1800,
+	}))
+	require.NoError(t, repo.RecordSourceHealth(ctx, "noaa-swpc", now, true, ""))
+	require.NoError(t, repo.RecordSourceHealth(ctx, "rbn", now, true, ""))
+
+	spot := domain.Observation{
+		SourceID:   "rbn",
+		SourceType: domain.SourceTypeSpot,
+		ObservedAt: now.Add(-15 * time.Second),
+		TXCallsign: "JA1ABC",
+		RXCallsign: "K6XYZ",
+		TXGrid:     "PM95",
+		RXGrid:     "CM87",
+		FreqKHz:    14074.0,
+		Mode:       "FT8",
+		SNR:        -3,
+	}
+	require.NoError(t, spot.Normalize(now))
+	_, err = repo.UpsertObservations(ctx, []domain.Observation{spot})
+	require.NoError(t, err)
+
+	require.NoError(t, repo.UpsertNode(ctx, domain.Node{
+		NodeID:          "sdr-tokyo-01",
+		SourceType:      domain.SourceTypeSDR,
+		Grid:            "PM95",
+		Lat:             35.5,
+		Lon:             139.0,
+		Online:          true,
+		LastHeartbeatAt: now,
+		NoiseFloorDBm:   -118.0,
+		OccupancyPct:    14.5,
+	}))
+
+	metrics := telemetry.NewMetrics()
+	predSvc := predict.NewService(repo, predict.NewHeuristicPredictor(), metrics, 10*time.Minute)
+	mapSvc := mapquery.NewService(repo, predSvc, websdr.New(false, "", nil), metrics, 10*time.Minute)
+	statusSvc := status.NewService(repo, predSvc, metrics, 10*time.Minute)
+
+	uiSrv, err := web.NewUIServer(web.Dependencies{
+		MapQuery: mapSvc,
+		Predict:  predSvc,
+		Status:   statusSvc,
+	})
+	require.NoError(t, err)
+
+	ts := httptest.NewServer(uiSrv.Handler())
+	t.Cleanup(ts.Close)
+	return uiSrv, ts
+}
+
+func TestHTMXRadarPagesAndPartials(t *testing.T) {
+	t.Parallel()
+	_, ts := newTestUIServer(t)
+	client := ts.Client()
+
+	cases := []struct {
+		name     string
+		path     string
+		contains []string
+	}{
+		{
+			name:     "SSR Radar Dashboard",
+			path:     "/",
+			contains: []string{`id="radarCanvas"`, `/static/js/htmx.min.js`, `/static/js/radar_map.js`, `hx-get="/ui/components/space-weather"`},
+		},
+		{
+			name:     "Embedded local htmx.min.js",
+			path:     "/static/js/htmx.min.js",
+			contains: []string{"htmx"},
+		},
+		{
+			name:     "Embedded radar.css",
+			path:     "/static/css/radar.css",
+			contains: []string{"#radarCanvas", ".drawer"},
+		},
+		{
+			name:     "HTMX Space Weather Partial",
+			path:     "/ui/components/space-weather",
+			contains: []string{"SFI 168", "Kp 2.0", `hx-swap-oob="true"`},
+		},
+		{
+			name:     "HTMX Search Results Partial",
+			path:     "/ui/components/search?q=JA1ABC&window=15m",
+			contains: []string{"Observed Facts", "ACTIVE", "JA1ABC", "Model Estimate"},
+		},
+		{
+			name:     "HTMX Path Drawer Partial",
+			path:     "/ui/components/path-drawer?tx_grid=PM95&rx_grid=CM87&band=20m&window=15m",
+			contains: []string{"Observed Path Facts", "PM95", "CM87", "Model Estimate Comparison"},
+		},
+		{
+			name:     "HTMX Node Drawer Partial",
+			path:     "/ui/components/node-drawer?node_id=sdr-tokyo-01",
+			contains: []string{"Receiver Node Telemetry", "sdr-tokyo-01", "ONLINE", "-118.0 dBm"},
+		},
+		{
+			name:     "HTMX Predict Panel Partial",
+			path:     "/ui/components/predict?tx_grid=PM95&rx_grid=CM87&power_w=100&antenna=yagi",
+			contains: []string{"HF Propagation Predictor", "20m", "hf-pulse-ionos-v1"},
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			resp, err := client.Get(ts.URL + tc.path)
+			require.NoError(t, err)
+			defer func() { _ = resp.Body.Close() }()
+
+			assert.Equal(t, http.StatusOK, resp.StatusCode)
+			body, err := io.ReadAll(resp.Body)
+			require.NoError(t, err)
+			html := string(body)
+			for _, sub := range tc.contains {
+				assert.Contains(t, html, sub)
+			}
+		})
+	}
+}
+
+func TestExportStaticSiteSSG(t *testing.T) {
+	t.Parallel()
+	uiSrv, _ := newTestUIServer(t)
+
+	outDir := filepath.Join(t.TempDir(), "ssg-dist")
+	require.NoError(t, uiSrv.ExportStaticSite(outDir, web.PageData{}))
+
+	for _, rel := range []string{
+		"index.html",
+		"static/css/radar.css",
+		"static/js/htmx.min.js",
+		"static/js/radar_map.js",
+	} {
+		info, err := os.Stat(filepath.Join(outDir, rel))
+		require.NoError(t, err)
+		assert.Positive(t, info.Size())
+	}
+}

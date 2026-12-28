@@ -101,7 +101,7 @@ docker-e2e:
 ssg-build:
 	@echo "==> Generating static site export (SSG)..."
 	@mkdir -p dist/static-site
-	@go run ./cmd/web --ssg-export dist/static-site
+	@go run ./cmd/api --ssg-export dist/static-site
 
 demo:
 	@echo "==> Starting Full-Stack Live Demo..."
