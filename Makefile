@@ -1,6 +1,6 @@
 # Makefile for Go Development & Custom Skills Management
 
-.PHONY: help check install install-agents install-all self-eval generate test fmt lint tidy vulncheck build release-check release-snapshot license-check license-add migration-diff clean openapi-lint publish-pr ai-pr run sqlite-e2e frontend-e2e docker-e2e ssg-build demo e2e-report workflow-check
+.PHONY: help check install install-agents install-all self-eval generate test fmt lint tidy vulncheck build release-check release-snapshot license-check license-add migration-diff clean openapi-lint publish-pr ai-pr run sqlite-e2e frontend-e2e pages-check docker-e2e ssg-build demo e2e-report workflow-check
 
 help:
 	@echo "Available commands:"
@@ -93,6 +93,10 @@ sqlite-e2e: build
 frontend-e2e: build
 	@echo "==> Running Standalone HTMX Frontend E2E tests..."
 	@bash scripts/frontend_e2e.sh
+
+pages-check:
+	@echo "==> Verifying GitHub Pages artifact bundle..."
+	@python3 scripts/verify_pages_artifact.py test_reports
 
 docker-e2e:
 	@echo "==> Running Full-Stack Docker Compose E2E tests..."
