@@ -49,6 +49,8 @@ type Config struct {
 	MTLSClientCAFile string
 	WebSDREnabled    bool
 	WebSDRBaseURL    string
+	TileURL          string
+	TileAttribution  string
 
 	// Connectors
 	NOAASWPC    ConnectorConfig
@@ -85,6 +87,8 @@ func Load() Config {
 		MTLSClientCAFile: os.Getenv("HF_PULSE_MTLS_CLIENT_CA"),
 		WebSDREnabled:    getBool("HF_PULSE_WEBSDR_ENABLED", false), // Opt-in, disabled by default (FR-CONN-03)
 		WebSDRBaseURL:    getEnv("HF_PULSE_WEBSDR_BASE_URL", "http://websdr.ewi.utwente.nl:8901"),
+		TileURL:          os.Getenv("HF_PULSE_TILE_URL"),
+		TileAttribution:  os.Getenv("HF_PULSE_TILE_ATTRIBUTION"),
 
 		NOAASWPC: ConnectorConfig{
 			Enabled:         getBool("HF_PULSE_NOAA_ENABLED", true),

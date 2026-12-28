@@ -52,9 +52,9 @@
 
     <div class="topbar-group">
       <select id="basemapSelect" title="Map Style" aria-label="Map Style">
-        <option value="dark" selected>Dark Map (Esri)</option>
-        <option value="osm">OpenStreetMap</option>
-        <option value="satellite">Satellite (Esri)</option>
+        <option value="dark" selected>Dark Vector (Natural Earth)</option>
+        <option value="light">Light Vector (Natural Earth)</option>
+        {{if .TileURL}}<option value="custom">Custom Tile Layer</option>{{end}}
       </select>
       <div class="wx-strip"
            id="spaceWeatherBar"
@@ -69,7 +69,11 @@
   </header>
 
   <main class="map-stage">
-    <div id="radarMap" aria-label="Interactive HF Propagation &amp; WebSDR Map"></div>
+    <div id="radarMap"
+         data-static-prefix="{{.StaticPrefix}}"
+         data-tile-url="{{.TileURL}}"
+         data-tile-attribution="{{.TileAttribution}}"
+         aria-label="Interactive HF Propagation Map"></div>
 
     <aside class="layers-overlay" aria-label="Map Layers">
       <div class="layers-title">Layers</div>
@@ -104,10 +108,10 @@
     </section>
   </main>
 
-  <section class="workbench-dock" id="workbenchDock" aria-label="VOACAP &amp; WebSDR Workbench">
+  <section class="workbench-dock" id="workbenchDock" aria-label="HF Propagation &amp; Band Activity Workbench">
     <div class="dock-tabs">
-      <button type="button" class="dock-tab active" data-tab="voacap">VOACAP 24h Propagation Chart (Band × UTC)</button>
-      <button type="button" class="dock-tab" data-tab="websdr">WebSDR Band Activity &amp; Receivers</button>
+      <button type="button" class="dock-tab active" data-tab="voacap">24h Propagation Chart (Band × UTC)</button>
+      <button type="button" class="dock-tab" data-tab="websdr">HF Band Activity &amp; SDR Receivers</button>
       <span class="dock-hint">HF propagation is reciprocal (↔); Local SDR detections are non-directional RF energy rings.</span>
       <button type="button" id="toggleDockBtn" class="dock-collapse">Minimize</button>
     </div>
@@ -117,7 +121,7 @@
            hx-get="/ui/components/voacap-matrix?tx_grid=PM95&rx_grid=CM87&power_w=100&antenna=yagi"
            hx-trigger="load"
            hx-swap="innerHTML">
-        <p class="muted-note">Loading VOACAP 24-hour propagation matrix...</p>
+        <p class="muted-note">Loading 24-hour propagation chart...</p>
       </div>
     </div>
 
@@ -126,7 +130,7 @@
            hx-get="/ui/components/band-strip?window=15m"
            hx-trigger="load, every 30s"
            hx-swap="innerHTML">
-        <p class="muted-note">Loading HF band activity &amp; WebSDR/SDR receiver directory...</p>
+        <p class="muted-note">Loading HF band activity &amp; SDR receiver directory...</p>
       </div>
     </div>
   </section>

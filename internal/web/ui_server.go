@@ -52,14 +52,16 @@ const (
 	maxBandBarCount     = 20
 )
 
-//go:embed static/css/* static/js/* static/vendor/leaflet/* templates/* templates/components/*
+//go:embed static/css/* static/data/* static/js/* static/vendor/leaflet/* templates/* templates/components/*
 var assetsFS embed.FS
 
 // Dependencies provides application services needed to render HTMX views.
 type Dependencies struct {
-	MapQuery *mapquery.Service
-	Predict  *predict.Service
-	Status   *status.Service
+	MapQuery        *mapquery.Service
+	Predict         *predict.Service
+	Status          *status.Service
+	TileURL         string
+	TileAttribution string
 }
 
 // UIServer serves the SSR Radar dashboard, embedded static assets, and HTMX HTML partials.
@@ -75,6 +77,8 @@ type PageData struct {
 	Title               string
 	Version             string
 	StaticPrefix        string
+	TileURL             string
+	TileAttribution     string
 	InitialSpaceWeather domain.SpaceWeather
 	InitialDegraded     bool
 	InitialLastSpotAge  string
@@ -160,6 +164,8 @@ func (s *UIServer) handleIndex(w http.ResponseWriter, r *http.Request) {
 		Title:               defaultPageTitle,
 		Version:             version.Version,
 		StaticPrefix:        staticAssetPrefix,
+		TileURL:             s.deps.TileURL,
+		TileAttribution:     s.deps.TileAttribution,
 		InitialSpaceWeather: sw,
 		InitialDegraded:     degraded,
 		InitialLastSpotAge:  ageLabel,

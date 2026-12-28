@@ -84,9 +84,11 @@ func main() {
 	ingestSvc := ingest.NewService(repo, nil, nil, logger, metrics)
 
 	uiSrv, err := web.NewUIServer(web.Dependencies{
-		MapQuery: mapSvc,
-		Predict:  predSvc,
-		Status:   statusSvc,
+		MapQuery:        mapSvc,
+		Predict:         predSvc,
+		Status:          statusSvc,
+		TileURL:         cfg.TileURL,
+		TileAttribution: cfg.TileAttribution,
 	})
 	if err != nil {
 		logger.Error("failed to initialize htmx ui server", "err", err)

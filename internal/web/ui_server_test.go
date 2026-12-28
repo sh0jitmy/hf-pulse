@@ -202,6 +202,7 @@ func TestExportStaticSiteSSG(t *testing.T) {
 	for _, rel := range []string{
 		"index.html",
 		"static/css/radar.css",
+		"static/data/world_110m.geojson",
 		"static/js/htmx.min.js",
 		"static/js/radar_map.js",
 		"static/vendor/leaflet/leaflet.min.js",

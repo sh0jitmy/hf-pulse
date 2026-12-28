@@ -9,16 +9,21 @@
   if (!mapEl || typeof L === 'undefined') return;
 
   const isSnapshot = new URLSearchParams(window.location.search).get('snapshot') === '1';
+  const staticPrefix = mapEl.dataset.staticPrefix || '/static';
+  const customTileURL = (mapEl.dataset.tileUrl || '').trim();
+  const customTileAttr = (mapEl.dataset.tileAttribution || '').trim();
 
   const state = {
     window: '15m',
     band: '',
     mode: '',
+    theme: 'dark',
     txGrid: 'PM95',
     rxGrid: 'CM87',
     paths: [],
     density: [],
-    nodes: []
+    nodes: [],
+    worldGeoJSON: null
   };
 
   // Initialize Leaflet map centered over the Pacific/Global HF view
@@ -26,34 +31,18 @@
     center: [28, 165],
     zoom: 2,
     minZoom: 2,
-    maxZoom: 10,
+    maxZoom: 8,
     worldCopyJump: true,
-    zoomControl: true
+    zoomControl: true,
+    attributionControl: true
   });
+  map.attributionControl.setPrefix('Natural Earth (Public Domain) | Leaflet');
 
-  const basemaps = {
-    dark: L.layerGroup([
-      L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Base/MapServer/tile/{z}/{y}/{x}', {
-        attribution: 'Tiles &copy; Esri',
-        maxZoom: 16
-      }),
-      L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Reference/MapServer/tile/{z}/{y}/{x}', {
-        maxZoom: 16,
-        opacity: 0.75
-      })
-    ]),
-    osm: L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
-      attribution: '&copy; OpenStreetMap contributors',
-      maxZoom: 19
-    }),
-    satellite: L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}', {
-      attribution: 'Tiles &copy; Esri',
-      maxZoom: 18
-    })
-  };
-  let activeBase = basemaps.dark.addTo(map);
-
-  // Layer groups
+  // Layer groups (rendered from bottom to top)
+  const vectorBaseLayer = L.layerGroup().addTo(map);
+  const customTileLayer = customTileURL
+    ? L.tileLayer(customTileURL, { attribution: customTileAttr, maxZoom: 18 })
+    : null;
   const terminatorLayer = L.layerGroup().addTo(map);
   const gridLayer = L.layerGroup().addTo(map);
   const haloLayer = L.layerGroup().addTo(map);
@@ -61,6 +50,58 @@
   const localLayer = L.layerGroup().addTo(map);
   const nodeLayer = L.layerGroup().addTo(map);
   const qthDxLayer = L.layerGroup().addTo(map);
+
+  function shiftGeoJSONCoords(coords, lonShift) {
+    if (!Array.isArray(coords)) return coords;
+    if (coords.length >= 2 && typeof coords[0] === 'number' && typeof coords[1] === 'number') {
+      return [coords[0] + lonShift, coords[1]];
+    }
+    return coords.map((c) => shiftGeoJSONCoords(c, lonShift));
+  }
+
+  function shiftFeatureCollection(fc, lonShift) {
+    if (lonShift === 0) return fc;
+    return {
+      type: 'FeatureCollection',
+      features: fc.features.map((f) => ({
+        type: 'Feature',
+        properties: f.properties,
+        geometry: {
+          type: f.geometry.type,
+          coordinates: shiftGeoJSONCoords(f.geometry.coordinates, lonShift)
+        }
+      }))
+    };
+  }
+
+  function renderVectorBasemap() {
+    vectorBaseLayer.clearLayers();
+    if (!state.worldGeoJSON) return;
+
+    const isLight = state.theme === 'light';
+    mapEl.style.background = isLight ? '#c8dff0' : '#07111e';
+    const style = isLight
+      ? { color: '#7b95ad', weight: 0.7, fillColor: '#eef2f6', fillOpacity: 1 }
+      : { color: '#334e6f', weight: 0.8, fillColor: '#162336', fillOpacity: 1 };
+
+    for (const shift of [-360, 0, 360]) {
+      L.geoJSON(shiftFeatureCollection(state.worldGeoJSON, shift), {
+        style: () => style,
+        interactive: false
+      }).addTo(vectorBaseLayer);
+    }
+  }
+
+  async function loadWorldBasemap() {
+    try {
+      const res = await fetch(`${staticPrefix}/data/world_110m.geojson`);
+      if (!res.ok) return;
+      state.worldGeoJSON = await res.json();
+      renderVectorBasemap();
+    } catch (_err) {
+      // Fallback gracefully to ocean background if asset load fails.
+    }
+  }
 
   // Maidenhead helpers (client-side for draggable QTH/DX pins)
   function gridToLatLon(grid) {
@@ -368,10 +409,17 @@
   const baseSel = document.getElementById('basemapSelect');
   if (baseSel) {
     baseSel.addEventListener('change', (e) => {
-      const next = basemaps[e.target.value];
-      if (!next) return;
-      map.removeLayer(activeBase);
-      activeBase = next.addTo(map);
+      const val = e.target.value;
+      if (customTileLayer && map.hasLayer(customTileLayer)) {
+        map.removeLayer(customTileLayer);
+      }
+      if (val === 'custom' && customTileLayer) {
+        vectorBaseLayer.clearLayers();
+        customTileLayer.addTo(map);
+        return;
+      }
+      state.theme = val === 'light' ? 'light' : 'dark';
+      renderVectorBasemap();
     });
   }
 
@@ -458,6 +506,7 @@
     es.addEventListener('update', () => refreshMapData());
   }
 
+  loadWorldBasemap();
   renderTerminator();
   renderMaidenheadGrid();
   renderQTHDXPins();
