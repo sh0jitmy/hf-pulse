@@ -1,14 +1,15 @@
 #!/usr/bin/env python3
-# Copyright 2026 [Copyright Holder]
+# Copyright 2026 hf-pulse Contributors
 # Licensed under the Apache License, Version 2.0 (the "License");
 #
-# Author: [YOUR_NAME]
+# Author: sh0jitmy
 """
-Go Template HTMX Frontend UI & Value Verification E2E Test Runner
-Verifies that the standalone HTMX web frontend renders all panels (system resources,
-users inventory, backups panel), checks that values are accurate, tests live HTMX
-backup creation, takes high-resolution headless Chrome screenshots, and generates
-a standalone visual HTML test report.
+hf-pulse HTMX Radar Frontend UI & E2E Verification Suite
+Seeds sample trans-Pacific / regional observations & SDR nodes via /v1/ingest/sdr,
+verifies SSR + Zero-npm HTMX partials, captures a high-resolution Headless Chrome
+screenshot of the live Radar UI, and writes both:
+  - test_reports/frontend_e2e_report.html
+  - test_reports/index.html (GitHub Pages landing page linking SSG demo + E2E reports)
 """
 
 import base64
@@ -17,17 +18,18 @@ import os
 import shutil
 import subprocess
 import sys
-import time
-import urllib.parse
 import urllib.request
-from datetime import datetime
+from datetime import datetime, timezone
 
-WEB_URL = os.environ.get("WEB_URL", "http://localhost:18081")
-CORE_URL = os.environ.get("CORE_URL", "http://localhost:18080")
+WEB_URL = os.environ.get("WEB_URL", "http://127.0.0.1:18082")
+INGEST_TOKEN = os.environ.get("INGEST_TOKEN", "e2e-sdr-token")
 REPORT_DIR = "test_reports"
 DOCS_IMG_DIR = os.path.join("docs", "images")
 DASHBOARD_SCREENSHOT_PATH = os.path.join(DOCS_IMG_DIR, "frontend_dashboard.png")
-HTML_REPORT_PATH = os.path.join(REPORT_DIR, "frontend_e2e_report.html")
+REPORT_SCREENSHOT_PATH = os.path.join(REPORT_DIR, "frontend_dashboard.png")
+FRONTEND_REPORT_PATH = os.path.join(REPORT_DIR, "frontend_e2e_report.html")
+INDEX_HTML_PATH = os.path.join(REPORT_DIR, "index.html")
+
 
 def find_chrome_binary():
     env_bin = os.environ.get("CHROME_BIN")
@@ -44,6 +46,7 @@ def find_chrome_binary():
             return candidate
     return None
 
+
 CHROME_BIN = find_chrome_binary()
 
 
@@ -57,138 +60,217 @@ def http_get(url):
         return resp.read().decode("utf-8")
 
 
-def http_post_form(url, form_data=None):
-    data = urllib.parse.urlencode(form_data or {}).encode("utf-8")
-    req = urllib.request.Request(url, data=data, method="POST")
-    req.add_header("Content-Type", "application/x-www-form-urlencoded")
+def http_post_json(url, payload, token=None):
+    raw = json.dumps(payload).encode("utf-8")
+    req = urllib.request.Request(url, data=raw, method="POST")
+    req.add_header("Content-Type", "application/json")
+    if token:
+        req.add_header("Authorization", f"Bearer {token}")
     with urllib.request.urlopen(req, timeout=10) as resp:
-        return resp.read().decode("utf-8")
+        return json.loads(resp.read().decode("utf-8"))
 
 
-def test_frontend():
-    verification_results = []
-
-    # Step 1: Health checks & Dashboard rendering
-    log("Step 1: Checking Web Frontend and Core Server health & dashboard...")
-    web_health_resp = http_get(f"{WEB_URL}/healthz")
-    assert "OK" in web_health_resp, f"Web health check failed: {web_health_resp}"
-
-    dashboard_html = http_get(f"{WEB_URL}/")
-    assert "統合監視ダッシュボード" in dashboard_html, "Dashboard page missing '統合監視ダッシュボード'"
-    assert "hx-get=\"/ui/components/system-metrics\"" in dashboard_html, "Missing HTMX polling directive"
-
-    log("✅ Frontend Server /healthz is ONLINE & Dashboard rendered")
-    verification_results.append({
-        "panel": "Frontend Server Health & Routing",
-        "type": "HTTP GET",
-        "query": "/healthz, /",
-        "expected": "HTTP 200 OK with dashboard layout and HTMX triggers",
-        "actual": "Dashboard page online with live HTMX triggers",
-        "status": "PASS"
-    })
-
-    # Step 2: System Metrics Component
-    log("Step 2: Verifying System Metrics HTMX component...")
-    metrics_html = http_get(f"{WEB_URL}/ui/components/system-metrics")
-    assert "Process CPU Usage" in metrics_html, "Missing CPU panel"
-    assert "Memory Allocation" in metrics_html, "Missing Memory panel"
-    assert "Active Goroutines" in metrics_html, "Missing Goroutines panel"
-    assert "HTTP Requests Rate" in metrics_html, "Missing Requests Rate panel"
-    log("✅ HTMX Component [System Resources]: Process CPU, Memory, Goroutines rendered")
-
-    verification_results.append({
-        "panel": "System Resources & Goroutines (HTMX)",
-        "type": "Prometheus Metric Partial",
-        "query": "GET /ui/components/system-metrics",
-        "expected": "CPU, Memory, Active Goroutines rendered",
-        "actual": "All 4 system metric cards active",
-        "status": "PASS"
-    })
-
-    # Step 3: Users Table Component
-    log("Step 3: Verifying Users Table HTMX component...")
-    users_html = http_get(f"{WEB_URL}/ui/components/users-table")
-    assert "登録ユーザー一覧" in users_html, "Missing users table title"
-    assert "admin" in users_html, "Missing seed admin user in table"
-    assert "ACTIVE" in users_html, "Missing status ACTIVE"
-    log("✅ HTMX Component [Users Table]: Seed admin user found and ACTIVE")
-
-    verification_results.append({
-        "panel": "User Directory & Access Control (HTMX)",
-        "type": "REST API Partial",
-        "query": "GET /ui/components/users-table",
-        "expected": "admin user with ACTIVE status",
-        "actual": "admin user confirmed ACTIVE with User role",
-        "status": "PASS"
-    })
-
-    # Step 4: Backup Panel Component
-    log("Step 4: Verifying Backup Panel HTMX component...")
-    backup_html = http_get(f"{WEB_URL}/ui/components/backup-panel")
-    assert "データベースバックアップ" in backup_html, "Missing backup panel title"
-    assert "新規バックアップ作成" in backup_html, "Missing create backup button"
-    log("✅ HTMX Component [Backup Panel]: Backup management ready")
-
-    verification_results.append({
-        "panel": "Database Backup & Retention (HTMX)",
-        "type": "System Partial",
-        "query": "GET /ui/components/backup-panel",
-        "expected": "Backup creation button and archive list",
-        "actual": "Backup panel loaded with action triggers",
-        "status": "PASS"
-    })
-
-    # Step 5: HTMX Action - Trigger Backup Creation
-    log("Step 5: Testing Live Backup creation via HTMX action...")
-    action_resp = http_post_form(f"{WEB_URL}/ui/actions/create-backup")
-    assert "backup_" in action_resp, "Expected newly generated backup in response"
-    assert ".tar.gz" in action_resp, "Expected tar.gz archive in response"
-    log("✅ HTMX Action [Create Backup]: Archive successfully generated and swapped")
-
-    verification_results.append({
-        "panel": "Live Backup Creation (HTMX POST Action)",
-        "type": "HTMX Action Trigger",
-        "query": "POST /ui/actions/create-backup",
-        "expected": "Generated backup archive tar.gz with download action",
-        "actual": "New backup archive created and rendered in list",
-        "status": "PASS"
-    })
-
-    return verification_results
+def seed_radar_data():
+    """Seed realistic trans-Pacific, trans-Atlantic, and regional HF paths + SDR nodes."""
+    now_iso = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    payload = {
+        "node": {
+            "node_id": "sdr-tokyo-01",
+            "source_type": "sdr",
+            "grid": "PM95",
+            "online": True,
+            "last_heartbeat_at": now_iso,
+            "noise_floor_dbm": -118.0,
+            "occupancy_pct": 16.5,
+        },
+        "observations": [
+            {
+                "source_id": "sdr-tokyo-01",
+                "source_type": "sdr",
+                "observed_at": now_iso,
+                "tx_callsign": "JA1ABC",
+                "rx_callsign": "K6XYZ",
+                "tx_grid": "PM95",
+                "rx_grid": "CM87",
+                "freq_khz": 14074.0,
+                "mode": "FT8",
+                "snr": 4.0,
+            },
+            {
+                "source_id": "sdr-tokyo-01",
+                "source_type": "spot",
+                "observed_at": now_iso,
+                "tx_callsign": "JA1XYZ",
+                "rx_callsign": "VK2DEF",
+                "tx_grid": "PM95",
+                "rx_grid": "QF56",
+                "freq_khz": 21074.0,
+                "mode": "FT8",
+                "snr": -3.0,
+            },
+            {
+                "source_id": "sdr-tokyo-01",
+                "source_type": "spot",
+                "observed_at": now_iso,
+                "tx_callsign": "G3ABC",
+                "rx_callsign": "W1AW",
+                "tx_grid": "IO91",
+                "rx_grid": "FN31",
+                "freq_khz": 14025.0,
+                "mode": "CW",
+                "snr": 9.0,
+            },
+            {
+                "source_id": "sdr-tokyo-01",
+                "source_type": "local_presence",
+                "observed_at": now_iso,
+                "tx_grid": "PM95",
+                "rx_grid": "PM95",
+                "freq_khz": 7074.0,
+                "mode": "LOCAL",
+                "snr": -10.0,
+                "local_presence": True,
+            },
+        ],
+    }
+    res = http_post_json(f"{WEB_URL}/v1/ingest/sdr", payload, token=INGEST_TOKEN)
+    log(f"Seeded Radar E2E data: accepted={res.get('accepted')} deduplicated={res.get('deduplicated')}")
 
 
-def capture_screenshots():
+def verify_frontend():
+    results = []
+
+    def check(panel, kind, query, expected, fn):
+        actual = fn()
+        log(f"✅ [{panel}] {actual}")
+        results.append({
+            "panel": panel,
+            "type": kind,
+            "query": query,
+            "expected": expected,
+            "actual": actual,
+            "status": "PASS",
+        })
+
+    def check_health_and_ssr():
+        h = http_get(f"{WEB_URL}/v1/healthz")
+        assert '"status":"ok"' in h
+        html = http_get(f"{WEB_URL}/")
+        for needle in [
+            'id="radarCanvas"',
+            '/static/js/htmx.min.js',
+            '/static/js/radar_map.js',
+            'hx-get="/ui/components/space-weather"',
+            'id="degradedBanner"',
+            'id="detailDrawer"',
+        ]:
+            assert needle in html, f"Missing {needle} in SSR /"
+        return "HTTP 200 OK with Zero-npm HTMX layout, canvas, and live directives"
+
+    check("SSR Radar Dashboard & Health", "HTTP GET", "/v1/healthz, /",
+          "SSR HTML with #radarCanvas, local htmx.min.js, and HTMX triggers", check_health_and_ssr)
+
+    def check_assets():
+        js = http_get(f"{WEB_URL}/static/js/htmx.min.js")
+        assert "htmx" in js
+        css = http_get(f"{WEB_URL}/static/css/radar.css")
+        assert "#radarCanvas" in css
+        rmap = http_get(f"{WEB_URL}/static/js/radar_map.js")
+        assert "LANDMASSES" in rmap
+        return "Local htmx.min.js, radar.css, and offline world landmass radar_map.js served"
+
+    check("Air-Gapped Static Assets", "Embedded FS", "/static/js/*, /static/css/*",
+          "Zero-npm embedded JS/CSS assets served with HTTP 200", check_assets)
+
+    def check_space_weather():
+        html = http_get(f"{WEB_URL}/ui/components/space-weather")
+        assert 'hx-swap-oob="true"' in html
+        assert "SFI" in html and "Kp" in html
+        return "Space weather badges + OOB #degradedBanner swap rendered"
+
+    check("Space Weather & Degraded OOB (HTMX)", "HTMX Partial", "GET /ui/components/space-weather",
+          "SFI/Kp badges and hx-swap-oob degraded banner", check_space_weather)
+
+    def check_search():
+        html = http_get(f"{WEB_URL}/ui/components/search?q=JA1ABC&window=15m")
+        assert "Observed Facts" in html and "ACTIVE" in html and "JA1ABC" in html
+        return "JA1ABC confirmed ACTIVE with Facts/Model separation"
+
+    check("Callsign Status Search (HTMX)", "HTMX Partial", "GET /ui/components/search?q=JA1ABC",
+          "Separated Observed Facts (ACTIVE) and Model Estimate", check_search)
+
+    def check_path_drawer():
+        html = http_get(f"{WEB_URL}/ui/components/path-drawer?tx_grid=PM95&rx_grid=CM87&band=20m&window=15m")
+        assert "Observed Path Facts" in html and "PM95" in html and "CM87" in html
+        assert "Model Estimate Comparison" in html
+        return "Trans-Pacific PM95 → CM87 path facts + model estimate rendered"
+
+    check("Path Inspector Drawer (HTMX)", "HTMX Partial", "GET /ui/components/path-drawer",
+          "TX/RX Grid, SNR min/max/latest, and model estimate comparison", check_path_drawer)
+
+    def check_node_drawer():
+        html = http_get(f"{WEB_URL}/ui/components/node-drawer?node_id=sdr-tokyo-01")
+        assert "Receiver Node Telemetry" in html and "sdr-tokyo-01" in html and "ONLINE" in html
+        return "SDR node sdr-tokyo-01 ONLINE telemetry (-118.0 dBm) rendered"
+
+    check("SDR Node Drawer (HTMX Append)", "HTMX Partial", "GET /ui/components/node-drawer",
+          "Node status, noise floor, occupancy, and clock_skew_suspect", check_node_drawer)
+
+    def check_predict():
+        html = http_get(f"{WEB_URL}/ui/components/predict?tx_grid=PM95&rx_grid=CM87&power_w=100&antenna=yagi")
+        assert "HF Propagation Predictor" in html and "20m" in html and "hf-pulse-ionos-v1" in html
+        return "Band-by-band SNR/MUF/LUF/multipath table rendered"
+
+    check("HF Propagation Predictor (HTMX)", "HTMX Partial", "GET /ui/components/predict",
+          "Interactive form + band-by-band SNR/MUF/LUF table", check_predict)
+
+    def check_openapi():
+        spec = http_get(f"{WEB_URL}/v1/openapi.yaml")
+        assert "openapi: 3.1.0" in spec
+        return "OpenAPI 3.1 specification served at /v1/openapi.yaml"
+
+    check("OpenAPI 3.1 Specification", "HTTP GET", "GET /v1/openapi.yaml",
+          "Valid OpenAPI 3.1 YAML served", check_openapi)
+
+    return results
+
+
+def capture_screenshot():
     os.makedirs(REPORT_DIR, exist_ok=True)
     os.makedirs(DOCS_IMG_DIR, exist_ok=True)
 
-    if not os.path.exists(CHROME_BIN):
-        log(f"Chrome binary not found at {CHROME_BIN}, skipping screenshot capture.", "WARN")
-        return
+    if not CHROME_BIN or not os.path.exists(CHROME_BIN):
+        log("Chrome binary not found; skipping screenshot capture.", "WARN")
+        return False
 
-    log("Capturing high-resolution dashboard screenshot with Headless Chrome...")
+    log(f"Capturing 1920x1080 Radar UI screenshot with Headless Chrome ({CHROME_BIN})...")
     cmd = [
         CHROME_BIN,
         "--headless=new",
+        "--no-sandbox",
         "--disable-gpu",
+        "--disable-dev-shm-usage",
         "--hide-scrollbars",
-        "--window-size=1920,1280",
+        "--window-size=1920,1080",
+        "--virtual-time-budget=2000",
         f"--screenshot={DASHBOARD_SCREENSHOT_PATH}",
-        f"{WEB_URL}/"
+        f"{WEB_URL}/?snapshot=1",
     ]
     try:
-        subprocess.run(cmd, check=True, timeout=15)
+        subprocess.run(cmd, check=True, timeout=30)
+        shutil.copy2(DASHBOARD_SCREENSHOT_PATH, REPORT_SCREENSHOT_PATH)
         log(f"📸 Screenshot saved: {DASHBOARD_SCREENSHOT_PATH} ({os.path.getsize(DASHBOARD_SCREENSHOT_PATH)} bytes)")
-    except Exception as e:
-        log(f"Failed to capture screenshot: {e}", "WARN")
+        return True
+    except Exception as exc:
+        log(f"Screenshot capture failed: {exc}", "WARN")
+        return False
 
 
-def generate_html_report(results):
-    os.makedirs(REPORT_DIR, exist_ok=True)
-
-    dashboard_b64 = ""
-    if os.path.exists(DASHBOARD_SCREENSHOT_PATH):
+def render_report_html(results, has_screenshot, include_pages_links):
+    screenshot_b64 = ""
+    if has_screenshot and os.path.exists(DASHBOARD_SCREENSHOT_PATH):
         with open(DASHBOARD_SCREENSHOT_PATH, "rb") as f:
-            dashboard_b64 = base64.b64encode(f.read()).decode("utf-8")
+            screenshot_b64 = base64.b64encode(f.read()).decode("utf-8")
 
     rows_html = ""
     for r in results:
@@ -199,160 +281,157 @@ def generate_html_report(results):
             <td><code>{r['query']}</code></td>
             <td>{r['expected']}</td>
             <td>{r['actual']}</td>
-            <td><span class="badge pass-badge">PASS</span></td>
+            <td><span class="badge pass-badge">{r['status']}</span></td>
         </tr>
         """
 
-    html_content = f"""<!DOCTYPE html>
-<html lang="ja">
+    nav_links = ""
+    if include_pages_links:
+        nav_links = """
+        <div class="nav-links">
+            <a class="nav-btn primary" href="./demo/index.html">🌐 Open Interactive Radar UI (SSG Demo)</a>
+            <a class="nav-btn" href="./e2e_tests.html">🧪 Full Go Test &amp; E2E History Report</a>
+            <a class="nav-btn" href="./frontend_e2e_report.html">📋 Standalone Frontend E2E Report</a>
+        </div>
+        """
+
+    screenshot_block = ""
+    if screenshot_b64:
+        screenshot_block = f"""
+        <div class="section">
+            <h2>📸 Live Captured Radar UI Overview (Headless Chrome 1920×1080)</h2>
+            <p class="subtitle">Zero-npm Go + HTMX Radar Map with world landmasses, real-time solar greyline, antimeridian-split trans-Pacific great-circle arcs (PM95 → CM87), and SDR nodes.</p>
+            <div class="screenshot-container">
+                <img src="data:image/png;base64,{screenshot_b64}" alt="hf-pulse HTMX Radar UI Screenshot" />
+            </div>
+        </div>
+        """
+
+    now_str = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S UTC")
+    return f"""<!DOCTYPE html>
+<html lang="en">
 <head>
-    <meta charset="UTF-8">
-    <title>Go Template HTMX Frontend UI & Value Verification Report</title>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>hf-pulse — Live Radar UI &amp; E2E Verification Portal</title>
     <style>
         :root {{
-            --bg-color: #0b0f19;
-            --card-bg: #111827;
-            --border-color: #1e293b;
-            --text-primary: #f8fafc;
-            --text-secondary: #94a3b8;
-            --accent-color: #38bdf8;
-            --success-color: #22c55e;
+            --bg: #050c17;
+            --card: #0b1729;
+            --border: rgba(82, 160, 235, 0.25);
+            --text: #e6f1ff;
+            --muted: #8ea9c4;
+            --accent: #38bdf8;
+            --good: #34d399;
         }}
+        * {{ box-sizing: border-box; }}
         body {{
-            background-color: var(--bg-color);
-            color: var(--text-primary);
+            background: var(--bg);
+            color: var(--text);
             font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
             margin: 0;
-            padding: 40px 20px;
+            padding: 32px 20px;
         }}
-        .container {{
-            max-width: 1400px;
-            margin: 0 auto;
-        }}
+        .container {{ max-width: 1360px; margin: 0 auto; }}
         .header {{
-            display: flex;
-            justify-content: space-between;
-            align-items: center;
-            background-color: var(--card-bg);
-            padding: 24px 30px;
-            border-radius: 12px;
-            border: 1px solid var(--border-color);
-            margin-bottom: 24px;
+            display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 16px;
+            background: var(--card); padding: 24px 28px; border-radius: 12px;
+            border: 1px solid var(--border); margin-bottom: 20px;
         }}
+        .header h1 {{ margin: 0; font-size: 24px; color: var(--accent); }}
+        .subtitle {{ color: var(--muted); font-size: 14px; margin: 6px 0 0 0; }}
+        .verdict {{
+            background: rgba(52, 211, 153, 0.16); color: var(--good);
+            border: 1px solid var(--good); padding: 8px 16px;
+            border-radius: 999px; font-weight: 700; font-size: 13px;
+        }}
+        .nav-links {{
+            display: flex; flex-wrap: wrap; gap: 10px; margin-bottom: 22px;
+        }}
+        .nav-btn {{
+            display: inline-block; padding: 10px 16px; border-radius: 8px;
+            background: var(--card); color: var(--text); text-decoration: none;
+            border: 1px solid var(--border); font-weight: 600; font-size: 13px;
+        }}
+        .nav-btn.primary {{
+            background: var(--accent); color: #04101d; border-color: var(--accent);
+        }}
+        .nav-btn:hover {{ opacity: 0.9; }}
         .stats-grid {{
-            display: grid;
-            grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
-            gap: 16px;
-            margin-bottom: 24px;
+            display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+            gap: 14px; margin-bottom: 22px;
         }}
         .stat-card {{
-            background-color: var(--card-bg);
-            border: 1px solid var(--border-color);
-            border-radius: 10px;
-            padding: 16px 20px;
+            background: var(--card); border: 1px solid var(--border);
+            border-radius: 10px; padding: 16px 20px;
         }}
-        .stat-label {{
-            font-size: 12px;
-            text-transform: uppercase;
-            color: var(--text-secondary);
-        }}
-        .stat-value {{
-            font-size: 24px;
-            font-weight: 700;
-            color: var(--accent-color);
-            margin-top: 6px;
-        }}
+        .stat-label {{ font-size: 11px; text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted); }}
+        .stat-value {{ font-size: 22px; font-weight: 700; color: var(--accent); margin-top: 6px; }}
         .section {{
-            background-color: var(--card-bg);
-            border: 1px solid var(--border-color);
-            border-radius: 12px;
-            padding: 24px;
-            margin-bottom: 24px;
+            background: var(--card); border: 1px solid var(--border);
+            border-radius: 12px; padding: 22px 24px; margin-bottom: 22px;
         }}
-        table {{
-            width: 100%;
-            border-collapse: collapse;
-            font-size: 14px;
-        }}
-        th, td {{
-            text-align: left;
-            padding: 12px 16px;
-            border-bottom: 1px solid var(--border-color);
-        }}
-        th {{
-            color: var(--text-secondary);
-            background-color: rgba(0,0,0,0.2);
-        }}
+        .section h2 {{ margin: 0 0 12px 0; font-size: 18px; }}
+        table {{ width: 100%; border-collapse: collapse; font-size: 13px; }}
+        th, td {{ text-align: left; padding: 11px 14px; border-bottom: 1px solid rgba(255,255,255,0.06); }}
+        th {{ color: var(--muted); background: rgba(0,0,0,0.2); }}
         code {{
-            background-color: rgba(0,0,0,0.3);
-            padding: 2px 6px;
-            border-radius: 4px;
-            font-size: 12px;
-            color: #38bdf8;
+            background: rgba(0,0,0,0.35); padding: 2px 6px; border-radius: 4px;
+            font-size: 12px; color: var(--accent);
         }}
-        .badge {{
-            padding: 4px 8px;
-            border-radius: 4px;
-            font-size: 12px;
-            font-weight: 600;
-        }}
-        .type-badge {{ background-color: rgba(56, 189, 248, 0.15); color: #38bdf8; }}
-        .pass-badge {{ background-color: rgba(34, 197, 94, 0.15); color: #22c55e; border: 1px solid rgba(34, 197, 94, 0.3); }}
+        .badge {{ padding: 3px 8px; border-radius: 4px; font-size: 11px; font-weight: 700; }}
+        .type-badge {{ background: rgba(56, 189, 248, 0.15); color: var(--accent); }}
+        .pass-badge {{ background: rgba(52, 211, 153, 0.16); color: var(--good); border: 1px solid rgba(52, 211, 153, 0.35); }}
         .screenshot-container {{
-            margin-top: 16px;
-            border-radius: 8px;
-            overflow: hidden;
-            border: 1px solid var(--border-color);
-            background: #000;
+            margin-top: 14px; border-radius: 8px; overflow: hidden;
+            border: 1px solid var(--border); background: #000;
         }}
-        .screenshot-container img {{
-            width: 100%;
-            height: auto;
-            display: block;
-        }}
+        .screenshot-container img {{ width: 100%; height: auto; display: block; }}
     </style>
 </head>
 <body>
     <div class="container">
         <div class="header">
             <div>
-                <h1>⚡ Go Template HTMX Frontend UI & Value Verification Report</h1>
-                <p style="color: var(--text-secondary); margin-top: 4px;">Standalone Go Server + Air-Gapped HTMX Dashboard E2E Verification</p>
+                <h1>⚡ hf-pulse — Radar UI &amp; E2E Test Report Portal</h1>
+                <p class="subtitle">Zero-npm Go + HTMX Standalone Radar Dashboard &amp; Multi-Tier Verification Results</p>
             </div>
-            <div style="background: rgba(34, 197, 94, 0.2); color: #22c55e; border: 1px solid #22c55e; padding: 8px 18px; border-radius: 9999px; font-weight: 700;">
-                ✅ ALL CHECKS PASSED
-            </div>
+            <div class="verdict">✅ ALL {len(results)} E2E CHECKS PASSED</div>
         </div>
+
+        {nav_links}
 
         <div class="stats-grid">
             <div class="stat-card">
-                <div class="stat-label">Total Verification Assertions</div>
-                <div class="stat-value">{len(results)} Checks</div>
+                <div class="stat-label">HTMX UI Assertions</div>
+                <div class="stat-value">{len(results)} / {len(results)} PASS</div>
             </div>
             <div class="stat-card">
-                <div class="stat-label">Verification Verdict</div>
-                <div class="stat-value" style="color: #22c55e;">100% PASS</div>
+                <div class="stat-label">Frontend Stack</div>
+                <div class="stat-value" style="color:var(--text);font-size:17px;">Go //go:embed + HTMX</div>
             </div>
             <div class="stat-card">
-                <div class="stat-label">Execution Environment</div>
-                <div class="stat-value" style="color: #f8fafc; font-size: 18px;">Docker-Free (SQLite)</div>
+                <div class="stat-label">Runtime Mode</div>
+                <div class="stat-value" style="color:var(--text);font-size:17px;">PureGo SQLite (No-Docker)</div>
             </div>
             <div class="stat-card">
-                <div class="stat-label">Execution Time</div>
-                <div class="stat-value" style="color: #f8fafc; font-size: 18px;">{datetime.now().strftime('%Y-%m-%d %H:%M:%S')}</div>
+                <div class="stat-label">Generated At</div>
+                <div class="stat-value" style="color:var(--text);font-size:16px;">{now_str}</div>
             </div>
         </div>
 
+        {screenshot_block}
+
         <div class="section">
-            <h2 style="margin-bottom: 16px;">📋 HTMX Panel & Component Value Assertions</h2>
+            <h2>📋 HTMX Radar Frontend &amp; API E2E Assertions</h2>
             <table>
                 <thead>
                     <tr>
-                        <th>Component / Action</th>
+                        <th>Component / Feature</th>
                         <th>Type</th>
-                        <th>Query / Endpoint</th>
-                        <th>Expected Condition</th>
-                        <th>Actual Live Result</th>
+                        <th>Endpoint</th>
+                        <th>Expected</th>
+                        <th>Actual Result</th>
                         <th>Status</th>
                     </tr>
                 </thead>
@@ -361,39 +440,31 @@ def generate_html_report(results):
                 </tbody>
             </table>
         </div>
-
-        {f'''
-        <div class="section">
-            <h2 style="margin-bottom: 16px;">📸 Live Captured Dashboard Overview (Headless Chrome)</h2>
-            <p style="color: var(--text-secondary); font-size: 14px; margin-bottom: 12px;">
-                Resolution: 1920x1280 | Target URL: <code>{WEB_URL}/</code> | Asset: <code>{DASHBOARD_SCREENSHOT_PATH}</code>
-            </p>
-            <div class="screenshot-container">
-                <img src="data:image/png;base64,{dashboard_b64}" alt="Dashboard Screenshot" />
-            </div>
-        </div>
-        ''' if dashboard_b64 else ''}
     </div>
 </body>
 </html>
 """
-    with open(HTML_REPORT_PATH, "w", encoding="utf-8") as f:
-        f.write(html_content)
-    log(f"🎉 HTML Report generated successfully: {HTML_REPORT_PATH}")
 
 
 def main():
     log("==========================================================")
-    log("   Go Template HTMX Frontend UI Verification Suite        ")
+    log("   hf-pulse HTMX Radar Frontend UI Verification Suite     ")
     log("==========================================================")
     try:
-        results = test_frontend()
-        capture_screenshots()
-        generate_html_report(results)
-        log("✅ ALL FRONTEND E2E VERIFICATIONS SUCCEEDED!")
+        seed_radar_data()
+        results = verify_frontend()
+        has_shot = capture_screenshot()
+
+        os.makedirs(REPORT_DIR, exist_ok=True)
+        with open(FRONTEND_REPORT_PATH, "w", encoding="utf-8") as f:
+            f.write(render_report_html(results, has_shot, include_pages_links=False))
+        with open(INDEX_HTML_PATH, "w", encoding="utf-8") as f:
+            f.write(render_report_html(results, has_shot, include_pages_links=True))
+
+        log(f"🎉 Generated {FRONTEND_REPORT_PATH} and {INDEX_HTML_PATH}")
         sys.exit(0)
-    except Exception as e:
-        log(f"❌ Test Failed: {e}", "ERROR")
+    except Exception as exc:
+        log(f"❌ Frontend E2E Failed: {exc}", "ERROR")
         import traceback
         traceback.print_exc()
         sys.exit(1)

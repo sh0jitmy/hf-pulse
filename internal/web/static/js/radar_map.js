@@ -398,13 +398,17 @@
     }
   });
 
-  // SSE live updates
-  if (window.EventSource) {
+  const isSnapshot = new URLSearchParams(window.location.search).get('snapshot') === '1';
+
+  // SSE live updates (skipped in headless snapshot mode so browser reaches network idle)
+  if (!isSnapshot && window.EventSource) {
     const es = new EventSource('/v1/events');
     es.addEventListener('update', () => refreshMapData());
   }
 
   resize();
   refreshMapData();
-  setInterval(refreshMapData, 30000);
+  if (!isSnapshot) {
+    setInterval(refreshMapData, 30000);
+  }
 })();
