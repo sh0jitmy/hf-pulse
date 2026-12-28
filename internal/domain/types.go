@@ -286,27 +286,33 @@ func (n *Node) Normalize(now time.Time) error {
 
 // PredictionRequest specifies inputs for HF propagation prediction (FR-PRED-01).
 type PredictionRequest struct {
-	TXGrid  string    `json:"tx_grid,omitempty"`
-	TXLat   float64   `json:"tx_lat,omitempty"`
-	TXLon   float64   `json:"tx_lon,omitempty"`
-	RXGrid  string    `json:"rx_grid,omitempty"`
-	RXLat   float64   `json:"rx_lat,omitempty"`
-	RXLon   float64   `json:"rx_lon,omitempty"`
-	Time    time.Time `json:"time"`
-	PowerW  float64   `json:"power_w"`
-	Antenna string    `json:"antenna"`
+	TXGrid      string    `json:"tx_grid,omitempty"`
+	TXLat       float64   `json:"tx_lat,omitempty"`
+	TXLon       float64   `json:"tx_lon,omitempty"`
+	RXGrid      string    `json:"rx_grid,omitempty"`
+	RXLat       float64   `json:"rx_lat,omitempty"`
+	RXLon       float64   `json:"rx_lon,omitempty"`
+	Time        time.Time `json:"time"`
+	PowerW      float64   `json:"power_w"`
+	Antenna     string    `json:"antenna"`
+	BandwidthHz float64   `json:"bandwidth_hz,omitempty"`
 }
 
-// BandPrediction holds per-band propagation estimates.
+// BandPrediction holds per-band propagation estimates including RF power/field strength metrics.
 type BandPrediction struct {
-	Band             string  `json:"band"`
-	FreqMHz          float64 `json:"freq_mhz"`
-	SNR              float64 `json:"snr"`
-	Confidence       float64 `json:"confidence"`
-	MUF              float64 `json:"muf"`
-	LUF              float64 `json:"luf"`
-	MultipathDelayMS float64 `json:"multipath_delay_ms"`
-	Open             bool    `json:"open"`
+	Band               string  `json:"band"`
+	FreqMHz            float64 `json:"freq_mhz"`
+	SNR                float64 `json:"snr"`
+	CNdB               float64 `json:"cn_db"`
+	FieldStrengthDBuVm float64 `json:"field_strength_dbuvm"`
+	RxPowerDBm         float64 `json:"rx_power_dbm"`
+	NoiseFloorDBm      float64 `json:"noise_floor_dbm"`
+	SMeter             string  `json:"s_meter"`
+	Confidence         float64 `json:"confidence"`
+	MUF                float64 `json:"muf"`
+	LUF                float64 `json:"luf"`
+	MultipathDelayMS   float64 `json:"multipath_delay_ms"`
+	Open               bool    `json:"open"`
 }
 
 // PredictionResult is the model output returned separately from factual observations (FR-STATUS-02).

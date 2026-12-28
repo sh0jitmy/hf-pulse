@@ -1,0 +1,97 @@
+// Copyright 2026 hf-pulse Contributors
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+//
+// Author: sh0jitmy
+
+package domain_test
+
+import (
+	"fmt"
+	"math"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/sh0jitmy/hf-pulse/internal/domain"
+)
+
+func TestRFMetricsAndConcentricZones(t *testing.T) {
+	t.Parallel()
+
+	assert.Equal(t, "S9", domain.FormatSMeter(-73.0))
+	assert.Equal(t, "S9+20", domain.FormatSMeter(-53.0))
+	assert.Equal(t, "S5", domain.FormatSMeter(-97.0))
+	assert.Equal(t, "S0", domain.FormatSMeter(-140.0))
+
+	assert.InDelta(t, 500.0, domain.BandwidthForMode("CW"), 0.1)
+	assert.InDelta(t, 2400.0, domain.BandwidthForMode("SSB"), 0.1)
+	assert.InDelta(t, 2500.0, domain.BandwidthForMode("FT8"), 0.1)
+
+	nfLow := domain.HFNoiseFloorDBm(3.6, 2400)
+	nfHigh := domain.HFNoiseFloorDBm(28.4, 2400)
+	assert.Greater(t, nfLow, nfHigh, "lower HF bands have higher atmospheric noise floor")
+
+	now := time.Date(2026, 6, 15, 2, 0, 0, 0, time.UTC)
+	sw := domain.SpaceWeather{SFI: 150, SSN: 100, KIndex: 2, ObservedAt: now, TTLSec: 1800}
+
+	zones20m, err := domain.EvaluateConcentricZones("PM95", "20m", 100, sw, now)
+	require.NoError(t, err)
+	assert.Positive(t, zones20m.GroundWaveKM)
+	assert.Greater(t, zones20m.SkipZoneOuterKM, zones20m.GroundWaveKM)
+	assert.Greater(t, zones20m.OneHopOuterKM, zones20m.SkipZoneOuterKM)
+	assert.Greater(t, zones20m.TwoHopOuterKM, zones20m.OneHopOuterKM)
+	assert.NotEmpty(t, zones20m.EstOneHopSMeter)
+
+	zones80m, err := domain.EvaluateConcentricZones("PM95", "80m", 100, sw, now)
+	require.NoError(t, err)
+	assert.True(t, zones80m.NVISActive, "80m should support NVIS when freq <= foF2")
+	assert.InDelta(t, 0.0, zones80m.SkipZoneOuterKM, 0.01)
+}
+
+func TestParseSpaceWeatherCSVAndForecast(t *testing.T) {
+	t.Parallel()
+
+	var sb strings.Builder
+	sb.WriteString("date,sfi,ssn,k_index\n")
+	base := time.Date(2026, 10, 1, 0, 0, 0, 0, time.UTC)
+	for i := 0; i < 40; i++ {
+		d := base.AddDate(0, 0, i)
+		ssn := 90.0 + 0.5*float64(i) + 12.0*math.Sin(2*math.Pi*float64(i)/27.2753)
+		sfi := domain.EstimateSFIFromSSN(ssn)
+		fmt.Fprintf(&sb, "%s,%.1f,%.1f,2\n", d.Format("2006-01-02"), sfi, ssn)
+	}
+
+	parsed, err := domain.ParseSpaceWeatherCSV(strings.NewReader(sb.String()), "test-csv")
+	require.NoError(t, err)
+	require.Len(t, parsed, 40)
+
+	series := domain.ForecastSolarSeries(parsed, 30)
+	assert.Equal(t, "holt-bartels27-v1", series.ModelVersion)
+	assert.Len(t, series.History, 40)
+	require.Len(t, series.Forecast, 30)
+	for _, pt := range series.Forecast {
+		assert.Equal(t, domain.SourceTypeModel, pt.SourceType)
+		assert.GreaterOrEqual(t, pt.SSNUpper, pt.SSN)
+		assert.LessOrEqual(t, pt.SSNLower, pt.SSN)
+		assert.Greater(t, pt.SFI, 60.0)
+	}
+
+	// Empty history returns conservative baseline forecast.
+	emptySeries := domain.ForecastSolarSeries(nil, 10)
+	assert.Empty(t, emptySeries.History)
+	assert.Len(t, emptySeries.Forecast, 10)
+}

@@ -120,7 +120,7 @@ func TestHTMXRadarPagesAndPartials(t *testing.T) {
 		{
 			name:     "SSR Radar Dashboard",
 			path:     "/",
-			contains: []string{`id="radarCanvas"`, `/static/js/htmx.min.js`, `/static/js/radar_map.js`, `hx-get="/ui/components/space-weather"`},
+			contains: []string{`id="radarMap"`, `/static/vendor/leaflet/leaflet.min.js`, `/static/js/htmx.min.js`, `/static/js/radar_map.js`, `hx-get="/ui/components/voacap-matrix"`},
 		},
 		{
 			name:     "Embedded local htmx.min.js",
@@ -128,9 +128,14 @@ func TestHTMXRadarPagesAndPartials(t *testing.T) {
 			contains: []string{"htmx"},
 		},
 		{
+			name:     "Embedded local leaflet.min.js",
+			path:     "/static/vendor/leaflet/leaflet.min.js",
+			contains: []string{"Leaflet"},
+		},
+		{
 			name:     "Embedded radar.css",
 			path:     "/static/css/radar.css",
-			contains: []string{"#radarCanvas", ".drawer"},
+			contains: []string{"#radarMap", ".voacap-matrix"},
 		},
 		{
 			name:     "HTMX Space Weather Partial",
@@ -145,7 +150,7 @@ func TestHTMXRadarPagesAndPartials(t *testing.T) {
 		{
 			name:     "HTMX Path Drawer Partial",
 			path:     "/ui/components/path-drawer?tx_grid=PM95&rx_grid=CM87&band=20m&window=15m",
-			contains: []string{"Observed Path Facts", "PM95", "CM87", "Model Estimate Comparison"},
+			contains: []string{"Observed HF Propagation Link", "PM95", "CM87", "Model Estimate Comparison"},
 		},
 		{
 			name:     "HTMX Node Drawer Partial",
@@ -156,6 +161,21 @@ func TestHTMXRadarPagesAndPartials(t *testing.T) {
 			name:     "HTMX Predict Panel Partial",
 			path:     "/ui/components/predict?tx_grid=PM95&rx_grid=CM87&power_w=100&antenna=yagi",
 			contains: []string{"HF Propagation Predictor", "20m", "hf-pulse-ionos-v1"},
+		},
+		{
+			name:     "HTMX VOACAP 24h Matrix Partial (Field Strength / CW)",
+			path:     "/ui/components/voacap-matrix?tx_grid=PM95&rx_grid=CM87&power_w=100&antenna=yagi&metric=field&mode=CW",
+			contains: []string{"voacap-matrix", "PM95", "CM87", "23Z", "20m", "E (dBµV/m)"},
+		},
+		{
+			name:     "HTMX WebSDR Band Strip Partial",
+			path:     "/ui/components/band-strip?window=15m",
+			contains: []string{"Live HF Band Activity", "20m", "sdr-tokyo-01", "ONLINE"},
+		},
+		{
+			name:     "HTMX Solar History & SSN Forecast Partial",
+			path:     "/ui/components/solar-history?days=90&forecast_days=30",
+			contains: []string{"Sunspot Number (SSN)", "holt-bartels27-v1", "Import CSV"},
 		},
 	}
 
@@ -187,8 +207,11 @@ func TestExportStaticSiteSSG(t *testing.T) {
 	for _, rel := range []string{
 		"index.html",
 		"static/css/radar.css",
+		"static/data/world_110m.geojson",
 		"static/js/htmx.min.js",
 		"static/js/radar_map.js",
+		"static/vendor/leaflet/leaflet.min.js",
+		"static/vendor/leaflet/leaflet.min.css",
 	} {
 		info, err := os.Stat(filepath.Join(outDir, rel))
 		require.NoError(t, err)

@@ -1,121 +1,154 @@
-// hf-pulse Interactive Radar Map Canvas Engine (Zero-npm, Air-gapped)
-// Renders simplified world landmasses, real-time solar greyline terminator,
-// antimeridian-safe great-circle arcs, LOD grid density, SDR nodes, and
-// delegates detail drawers to server-rendered HTMX partials.
+// hf-pulse Interactive VOACAP + WebSDR Map Engine (Leaflet, Zero-npm)
+// Renders real world map tiles, draggable QTH/DX pins, solar greyline terminator,
+// Maidenhead Grid overlay, bidirectional HF propagation links (antimeridian-safe),
+// non-directional local RF presence rings, and SDR/WebSDR receiver nodes.
 (function () {
   'use strict';
 
-  const canvas = document.getElementById('radarCanvas');
-  if (!canvas) return;
-  const ctx = canvas.getContext('2d');
+  const mapEl = document.getElementById('radarMap');
+  if (!mapEl || typeof L === 'undefined') return;
 
-  // Simplified world landmass polygons [lon, lat] for offline zero-CDN rendering.
-  const LANDMASSES = [
-    // North America
-    [[-168,66],[-162,70],[-140,70],[-125,70],[-95,72],[-82,66],[-64,60],[-53,47],[-67,44],[-76,35],[-81,25],[-83,30],[-97,26],[-97,19],[-87,21],[-83,10],[-78,8],[-85,10],[-92,15],[-105,20],[-112,28],[-117,32],[-124,40],[-125,49],[-136,57],[-152,60],[-165,61],[-168,66]],
-    // Greenland
-    [[-52,60],[-42,60],[-20,70],[-18,81],[-45,83],[-70,77],[-58,68],[-52,60]],
-    // South America
-    [[-80,9],[-70,12],[-60,8],[-50,0],[-35,-6],[-38,-14],[-42,-23],[-53,-34],[-65,-42],[-68,-55],[-74,-52],[-73,-38],[-71,-18],[-81,-5],[-80,9]],
-    // Europe
-    [[-10,36],[-9,43],[-2,43],[-4,48],[2,51],[8,54],[10,58],[5,61],[15,69],[28,71],[42,67],[55,68],[60,60],[50,50],[40,47],[30,46],[26,41],[22,37],[16,38],[12,44],[5,43],[-5,36],[-10,36]],
-    // UK & Ireland
-    [[-6,50],[2,51],[0,55],[-3,59],[-6,57],[-6,50]],
-    // Africa
-    [[-17,15],[-12,28],[-5,36],[10,37],[25,32],[33,31],[43,12],[51,11],[41,-2],[40,-15],[33,-26],[20,-35],[15,-26],[12,-6],[9,4],[-8,5],[-17,15]],
-    // Asia
-    [[27,41],[40,42],[50,40],[55,25],[60,22],[68,24],[77,8],[82,16],[89,22],[98,16],[104,2],[109,12],[109,21],[121,25],[122,31],[120,38],[129,35],[130,42],[141,46],[142,54],[156,51],[163,60],[178,66],[160,70],[125,73],[100,77],[72,72],[60,68],[60,55],[48,46],[38,45],[27,41]],
-    // Japan
-    [[130,31],[133,34],[137,35],[140,36],[141,41],[145,44],[141,45],[139,39],[135,36],[131,34],[130,31]],
-    // Indonesia / Philippines
-    [[96,5],[105,-6],[115,-8],[127,-8],[126,2],[118,5],[108,2],[96,5]],
-    [[120,18],[126,10],[124,6],[120,14],[120,18]],
-    // Australia
-    [[114,-22],[122,-17],[131,-12],[136,-12],[142,-11],[146,-19],[153,-28],[150,-37],[140,-38],[131,-32],[115,-34],[114,-22]],
-    // New Zealand
-    [[173,-35],[178,-38],[172,-44],[167,-46],[170,-41],[173,-35]]
-  ];
+  const isSnapshot = new URLSearchParams(window.location.search).get('snapshot') === '1';
+  const staticPrefix = mapEl.dataset.staticPrefix || '/static';
+  const customTileURL = (mapEl.dataset.tileUrl || '').trim();
+  const customTileAttr = (mapEl.dataset.tileAttribution || '').trim();
 
   const state = {
     window: '15m',
-    zoom: 3,
     band: '',
     mode: '',
+    theme: 'dark',
+    txGrid: 'PM95',
+    rxGrid: 'CM87',
     paths: [],
     density: [],
     nodes: [],
-    meta: { degraded: false, source_ages: {} },
-    offsetX: 0,
-    offsetY: 0,
-    scale: 1,
-    dragging: false,
-    dragMoved: false,
-    lastX: 0,
-    lastY: 0
+    worldGeoJSON: null
   };
 
-  function clampViewport() {
-    const w = canvas.width * state.scale;
-    const h = canvas.height * state.scale;
-    const minX = canvas.width - w;
-    const minY = canvas.height - h;
-    state.offsetX = Math.min(0, Math.max(minX, state.offsetX));
-    state.offsetY = Math.min(0, Math.max(minY, state.offsetY));
+  // Initialize Leaflet map centered over the Pacific/Global HF view
+  const map = L.map('radarMap', {
+    center: [28, 165],
+    zoom: 2,
+    minZoom: 2,
+    maxZoom: 8,
+    worldCopyJump: true,
+    zoomControl: true,
+    attributionControl: true
+  });
+  map.attributionControl.setPrefix('Natural Earth (Public Domain) | Leaflet');
+
+  // Layer groups (rendered from bottom to top)
+  const vectorBaseLayer = L.layerGroup().addTo(map);
+  const customTileLayer = customTileURL
+    ? L.tileLayer(customTileURL, {
+        attribution: customTileAttr,
+        maxZoom: 18,
+        // Transparent 1x1 PNG on 404 so missing local tiles seamlessly reveal Natural Earth vector below.
+        errorTileUrl: 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII='
+      })
+    : null;
+  if (customTileLayer) {
+    customTileLayer.addTo(map);
+  }
+  const terminatorLayer = L.layerGroup().addTo(map);
+  const gridLayer = L.layerGroup().addTo(map);
+  const zoneLayer = L.layerGroup().addTo(map);
+  const haloLayer = L.layerGroup().addTo(map);
+  const linkLayer = L.layerGroup().addTo(map);
+  const localLayer = L.layerGroup().addTo(map);
+  const nodeLayer = L.layerGroup().addTo(map);
+  const qthDxLayer = L.layerGroup().addTo(map);
+
+  function shiftGeoJSONCoords(coords, lonShift) {
+    if (!Array.isArray(coords)) return coords;
+    if (coords.length >= 2 && typeof coords[0] === 'number' && typeof coords[1] === 'number') {
+      return [coords[0] + lonShift, coords[1]];
+    }
+    return coords.map((c) => shiftGeoJSONCoords(c, lonShift));
   }
 
-  function resize() {
-    canvas.width = window.innerWidth;
-    canvas.height = window.innerHeight;
-    clampViewport();
-    render();
-  }
-  window.addEventListener('resize', resize);
-
-  function project(lat, lon) {
-    const w = canvas.width * state.scale;
-    const h = canvas.height * state.scale;
-    const x = ((lon + 180) / 360) * w + state.offsetX;
-    const y = ((90 - lat) / 180) * h + state.offsetY;
-    return [x, y];
-  }
-
-  function unproject(x, y) {
-    const w = canvas.width * state.scale;
-    const h = canvas.height * state.scale;
-    const lon = ((x - state.offsetX) / w) * 360 - 180;
-    const lat = 90 - ((y - state.offsetY) / h) * 180;
-    return [Math.max(-89.9, Math.min(89.9, lat)), Math.max(-180, Math.min(180, lon))];
+  function shiftFeatureCollection(fc, lonShift) {
+    if (lonShift === 0) return fc;
+    return {
+      type: 'FeatureCollection',
+      features: fc.features.map((f) => ({
+        type: 'Feature',
+        properties: f.properties,
+        geometry: {
+          type: f.geometry.type,
+          coordinates: shiftGeoJSONCoords(f.geometry.coordinates, lonShift)
+        }
+      }))
+    };
   }
 
-  function currentBBox() {
-    const [maxLat, minLon] = unproject(0, 0);
-    const [minLat, maxLon] = unproject(canvas.width, canvas.height);
-    return `${minLon.toFixed(2)},${minLat.toFixed(2)},${maxLon.toFixed(2)},${maxLat.toFixed(2)}`;
-  }
+  function renderVectorBasemap() {
+    vectorBaseLayer.clearLayers();
+    if (!state.worldGeoJSON) return;
 
-  function snrColor(snr, alpha) {
-    if (snr >= 0) return `rgba(52, 211, 153, ${alpha})`;
-    if (snr >= -12) return `rgba(56, 189, 248, ${alpha})`;
-    return `rgba(245, 158, 11, ${alpha})`;
-  }
+    const isLight = state.theme === 'light';
+    mapEl.style.background = isLight ? '#c8dff0' : '#07111e';
+    const style = isLight
+      ? { color: '#7b95ad', weight: 0.7, fillColor: '#eef2f6', fillOpacity: 1 }
+      : { color: '#334e6f', weight: 0.8, fillColor: '#162336', fillOpacity: 1 };
 
-  function drawLandmasses() {
-    ctx.fillStyle = '#12243b';
-    ctx.strokeStyle = 'rgba(96, 165, 250, 0.32)';
-    ctx.lineWidth = 1;
-    for (const poly of LANDMASSES) {
-      ctx.beginPath();
-      poly.forEach(([lon, lat], idx) => {
-        const [x, y] = project(lat, lon);
-        if (idx === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
-      });
-      ctx.closePath();
-      ctx.fill();
-      ctx.stroke();
+    for (const shift of [-360, 0, 360]) {
+      L.geoJSON(shiftFeatureCollection(state.worldGeoJSON, shift), {
+        style: () => style,
+        interactive: false
+      }).addTo(vectorBaseLayer);
     }
   }
 
-  function drawSolarTerminator() {
+  async function loadWorldBasemap() {
+    try {
+      const res = await fetch(`${staticPrefix}/data/world_110m.geojson`);
+      if (!res.ok) return;
+      state.worldGeoJSON = await res.json();
+      renderVectorBasemap();
+    } catch (_err) {
+      // Fallback gracefully to ocean background if asset load fails.
+    }
+  }
+
+  // Maidenhead helpers (client-side for draggable QTH/DX pins)
+  function gridToLatLon(grid) {
+    const g = (grid || '').trim();
+    if (g.length < 4) return null;
+    const f0 = g.toUpperCase().charCodeAt(0) - 65;
+    const f1 = g.toUpperCase().charCodeAt(1) - 65;
+    const s0 = g.charCodeAt(2) - 48;
+    const s1 = g.charCodeAt(3) - 48;
+    if (f0 < 0 || f0 > 17 || f1 < 0 || f1 > 17 || s0 < 0 || s0 > 9 || s1 < 0 || s1 > 9) return null;
+    let lon = f0 * 20 - 180 + s0 * 2 + 1;
+    let lat = f1 * 10 - 90 + s1 * 1 + 0.5;
+    return [lat, lon];
+  }
+
+  function latLonToGrid4(lat, lon) {
+    let clampedLat = Math.max(-89.9, Math.min(89.9, lat));
+    let normLon = ((((lon + 180) % 360) + 360) % 360) - 180;
+    const adjLon = normLon + 180;
+    const adjLat = clampedLat + 90;
+    const flon = Math.min(17, Math.max(0, Math.floor(adjLon / 20)));
+    const flat = Math.min(17, Math.max(0, Math.floor(adjLat / 10)));
+    const slon = Math.min(9, Math.max(0, Math.floor((adjLon % 20) / 2)));
+    const slat = Math.min(9, Math.max(0, Math.floor(adjLat % 10)));
+    return String.fromCharCode(65 + flon) + String.fromCharCode(65 + flat) + String(slon) + String(slat);
+  }
+
+  function snrColor(snr) {
+    if (snr >= 0) return '#22c55e';
+    if (snr >= -12) return '#38bdf8';
+    return '#f59e0b';
+  }
+
+  // Solar Greyline Terminator (real curved day/night boundary)
+  function renderTerminator() {
+    terminatorLayer.clearLayers();
+    if (!isChecked('layerTerminator')) return;
+
     const now = new Date();
     const start = new Date(Date.UTC(now.getUTCFullYear(), 0, 0));
     const dayOfYear = Math.floor((now - start) / 86400000);
@@ -123,25 +156,192 @@
     const utcHours = now.getUTCHours() + now.getUTCMinutes() / 60;
     const subSolarLon = (12 - utcHours) * 15;
 
-    ctx.save();
-    ctx.fillStyle = 'rgba(2, 6, 15, 0.36)';
-    ctx.beginPath();
-    let started = false;
-    for (let lon = -180; lon <= 180; lon += 4) {
+    const pts = [];
+    for (let lon = -180; lon <= 360; lon += 4) {
       const ha = (lon - subSolarLon) * Math.PI / 180;
-      const latRad = Math.atan(-Math.cos(ha) / Math.tan(declRad || 0.001));
-      const lat = latRad * 180 / Math.PI;
-      const [x, y] = project(lat, lon);
-      if (!started) { ctx.moveTo(x, y); started = true; } else { ctx.lineTo(x, y); }
+      const lat = Math.atan(-Math.cos(ha) / Math.tan(declRad || 0.001)) * 180 / Math.PI;
+      pts.push([lat, lon]);
     }
-    const nightPoleLat = declRad >= 0 ? -90 : 90;
-    const [rx, ry] = project(nightPoleLat, 180);
-    const [lx, ly] = project(nightPoleLat, -180);
-    ctx.lineTo(rx, ry);
-    ctx.lineTo(lx, ly);
-    ctx.closePath();
-    ctx.fill();
-    ctx.restore();
+    const nightPole = declRad >= 0 ? -89.5 : 89.5;
+    pts.push([nightPole, 360], [nightPole, -180]);
+
+    L.polygon(pts, {
+      color: 'rgba(250, 204, 21, 0.35)',
+      weight: 1.2,
+      fillColor: '#020612',
+      fillOpacity: 0.38,
+      interactive: false
+    }).addTo(terminatorLayer);
+  }
+
+  // Maidenhead 20x10 field grid overlay
+  function renderMaidenheadGrid() {
+    gridLayer.clearLayers();
+    if (!isChecked('layerGrid')) return;
+
+    for (let lon = -180; lon <= 360; lon += 20) {
+      L.polyline([[-80, lon], [80, lon]], {
+        color: 'rgba(148, 163, 184, 0.14)',
+        weight: 1,
+        interactive: false
+      }).addTo(gridLayer);
+    }
+    for (let lat = -80; lat <= 80; lat += 10) {
+      L.polyline([[lat, -180], [lat, 360]], {
+        color: 'rgba(148, 163, 184, 0.14)',
+        weight: 1,
+        interactive: false
+      }).addTo(gridLayer);
+    }
+  }
+
+  // Draggable QTH (Home) and DX (Target) markers (VOACAP-style)
+  let qthMarker = null;
+  let dxMarker = null;
+
+  function makePinIcon(label, cls) {
+    return L.divIcon({
+      className: '',
+      html: `<div class="${cls}">${label}</div>`,
+      iconSize: [56, 22],
+      iconAnchor: [28, 11]
+    });
+  }
+
+  function triggerVOACAPRefresh() {
+    const tx = document.getElementById('txGridInput');
+    const rx = document.getElementById('rxGridInput');
+    const pw = document.getElementById('powerInput');
+    const ant = document.getElementById('antennaInput');
+    if (tx) tx.value = state.txGrid;
+    if (rx) rx.value = state.rxGrid;
+    if (window.htmx) {
+      const qs = new URLSearchParams({
+        tx_grid: state.txGrid,
+        rx_grid: state.rxGrid,
+        power_w: pw ? pw.value : '100',
+        antenna: ant ? ant.value : 'yagi'
+      });
+      window.htmx.ajax('GET', `/ui/components/voacap-matrix?${qs.toString()}`, {
+        target: '#dockVoacapBody',
+        swap: 'innerHTML'
+      });
+    }
+  }
+
+  // Concentric HF Propagation Zones (Ground wave -> Skip/Dead zone -> 1-hop -> 2-hop Skywave)
+  async function refreshConcentricZones() {
+    zoneLayer.clearLayers();
+    if (!isChecked('layerZones')) return;
+    const band = state.band || '20m';
+    const pw = document.getElementById('powerInput');
+    const qs = new URLSearchParams({
+      tx_grid: state.txGrid,
+      band: band,
+      power_w: pw ? pw.value : '100'
+    });
+    try {
+      const res = await fetch('/v1/predict/zones?' + qs.toString());
+      if (!res.ok) return;
+      const data = await res.json();
+      const z = data.zones;
+      if (!z) return;
+
+      for (const lonShift of [0, 360]) {
+        const center = [z.tx_lat, z.tx_lon + lonShift];
+        // 2-Hop Skywave outer reach
+        L.circle(center, {
+          radius: z.two_hop_outer_km * 1000,
+          color: 'rgba(56, 189, 248, 0.25)',
+          weight: 1,
+          dashArray: '4 6',
+          fillColor: '#38bdf8',
+          fillOpacity: 0.03,
+          interactive: false
+        }).addTo(zoneLayer);
+
+        // 1-Hop Skywave coverage zone
+        L.circle(center, {
+          radius: z.one_hop_outer_km * 1000,
+          color: 'rgba(34, 197, 94, 0.45)',
+          weight: 1.5,
+          fillColor: '#22c55e',
+          fillOpacity: 0.07
+        })
+          .bindTooltip(`1-Hop Skywave (${z.band}, ${z.freq_mhz} MHz) · Est. E=${z.est_one_hop_field_dbuvm} dBµV/m · ${z.est_one_hop_s_meter} · C/N=${z.est_one_hop_cn_db} dB`)
+          .addTo(zoneLayer);
+
+        // Skip (Dead) Zone boundary when frequency > foF2
+        if (!z.nvis_active && z.skip_zone_outer_km > z.ground_wave_km) {
+          L.circle(center, {
+            radius: z.skip_zone_outer_km * 1000,
+            color: 'rgba(245, 158, 11, 0.65)',
+            weight: 1.5,
+            dashArray: '6 5',
+            fillColor: '#050c17',
+            fillOpacity: 0.22
+          })
+            .bindTooltip(`Skip (Dead) Zone: ${z.ground_wave_km}–${z.skip_zone_outer_km} km (foF2=${z.fof2_mhz} MHz)`)
+            .addTo(zoneLayer);
+        }
+
+        // Ground Wave omnidirectional circle
+        L.circle(center, {
+          radius: z.ground_wave_km * 1000,
+          color: '#34d399',
+          weight: 1.5,
+          fillColor: '#34d399',
+          fillOpacity: 0.22
+        })
+          .bindTooltip(`Ground Wave Zone (~${z.ground_wave_km} km)`)
+          .addTo(zoneLayer);
+      }
+    } catch (_err) {
+      // Ignore transient errors
+    }
+  }
+
+  function renderQTHDXPins() {
+    qthDxLayer.clearLayers();
+    const txLL = gridToLatLon(state.txGrid) || [35.5, 139.0];
+    const rxLL = gridToLatLon(state.rxGrid) || [37.5, -123.0];
+
+    // Shift DX longitude to nearest wrap relative to QTH so great-circle preview looks natural on Pacific view
+    let rxLonAdj = rxLL[1];
+    if (txLL[1] > 60 && rxLonAdj < -30) rxLonAdj += 360;
+
+    qthMarker = L.marker(txLL, {
+      draggable: true,
+      icon: makePinIcon(`QTH ${state.txGrid}`, 'qth-pin')
+    }).addTo(qthDxLayer);
+
+    dxMarker = L.marker([rxLL[0], rxLonAdj], {
+      draggable: true,
+      icon: makePinIcon(`DX ${state.rxGrid}`, 'dx-pin')
+    }).addTo(qthDxLayer);
+
+    qthMarker.on('dragend', () => {
+      const pos = qthMarker.getLatLng();
+      state.txGrid = latLonToGrid4(pos.lat, pos.lng);
+      qthMarker.setIcon(makePinIcon(`QTH ${state.txGrid}`, 'qth-pin'));
+      triggerVOACAPRefresh();
+      refreshConcentricZones();
+    });
+
+    dxMarker.on('dragend', () => {
+      const pos = dxMarker.getLatLng();
+      state.rxGrid = latLonToGrid4(pos.lat, pos.lng);
+      dxMarker.setIcon(makePinIcon(`DX ${state.rxGrid}`, 'dx-pin'));
+      triggerVOACAPRefresh();
+    });
+  }
+
+  function openDrawerWithHTMX(url) {
+    const drawer = document.getElementById('detailDrawer');
+    if (drawer) drawer.classList.add('open');
+    if (window.htmx) {
+      window.htmx.ajax('GET', url, { target: '#drawerContent', swap: 'innerHTML' });
+    }
   }
 
   function isChecked(id) {
@@ -149,76 +349,98 @@
     return el ? el.checked : true;
   }
 
-  function render() {
-    ctx.fillStyle = '#071324';
-    ctx.fillRect(0, 0, canvas.width, canvas.height);
+  function renderDataLayers() {
+    haloLayer.clearLayers();
+    linkLayer.clearLayers();
+    localLayer.clearLayers();
+    nodeLayer.clearLayers();
 
-    drawLandmasses();
-
-    // Graticule
-    ctx.strokeStyle = 'rgba(82, 160, 235, 0.10)';
-    ctx.lineWidth = 1;
-    for (let lon = -180; lon <= 180; lon += 30) {
-      const [x1, y1] = project(85, lon);
-      const [x2, y2] = project(-85, lon);
-      ctx.beginPath(); ctx.moveTo(x1, y1); ctx.lineTo(x2, y2); ctx.stroke();
-    }
-    for (let lat = -60; lat <= 60; lat += 30) {
-      const [x1, y1] = project(lat, -180);
-      const [x2, y2] = project(lat, 180);
-      ctx.beginPath(); ctx.moveTo(x1, y1); ctx.lineTo(x2, y2); ctx.stroke();
-    }
-
-    if (isChecked('layerTerminator')) {
-      drawSolarTerminator();
-    }
-
-    // Spots / Density
-    if (isChecked('layerDensity')) {
+    // Non-directional Reception Density Halos
+    if (isChecked('layerHalos')) {
       for (const cell of state.density) {
-        const [x, y] = project(cell.lat, cell.lon);
-        const r = Math.min(28, 6 + Math.sqrt(cell.count) * 3.5);
-        ctx.fillStyle = 'rgba(56, 189, 248, 0.22)';
-        ctx.beginPath(); ctx.arc(x, y, r, 0, Math.PI * 2); ctx.fill();
+        const radius = Math.min(26, 6 + Math.sqrt(cell.count) * 4);
+        for (const lonShift of [0, 360]) {
+          L.circleMarker([cell.lat, cell.lon + lonShift], {
+            radius: radius,
+            color: '#38bdf8',
+            weight: 1,
+            fillColor: '#38bdf8',
+            fillOpacity: 0.22,
+            interactive: false
+          }).addTo(haloLayer);
+        }
       }
     }
 
-    // Great-circle Paths (already split across +/-180 by server)
-    const showPaths = isChecked('layerPaths');
+    // Observed Bidirectional HF Links & Non-directional Local RF Presence Rings
+    const showLinks = isChecked('layerLinks');
     const showLocal = isChecked('layerLocal');
     for (const p of state.paths) {
-      if (p.local_presence && !showLocal) continue;
-      if (!p.local_presence && !showPaths) continue;
+      if (p.local_presence) {
+        if (!showLocal) continue;
+        const ll = gridToLatLon(p.rx_grid4 || p.tx_grid4);
+        if (!ll) continue;
+        for (const lonShift of [0, 360]) {
+          L.circle([ll[0], ll[1] + lonShift], {
+            radius: 320000,
+            color: '#a78bfa',
+            weight: 2,
+            dashArray: '6 5',
+            fillColor: '#a78bfa',
+            fillOpacity: 0.14
+          })
+            .bindTooltip(`Local RF Presence @ ${p.rx_grid4} (${p.band}, non-directional)`)
+            .addTo(localLayer);
+        }
+        continue;
+      }
 
-      const alpha = Math.max(0.22, p.freshness_alpha || 0.85);
-      ctx.strokeStyle = p.local_presence ? `rgba(167, 139, 250, ${alpha})` : snrColor(p.max_snr, alpha);
-      ctx.lineWidth = Math.min(4.5, 1.2 + Math.log2(1 + p.count));
-      ctx.setLineDash(p.local_presence ? [6, 5] : []);
+      if (!showLinks) continue;
+      const color = snrColor(p.max_snr);
+      const opacity = Math.max(0.35, p.freshness_alpha || 0.85);
+      const weight = Math.min(4.5, 1.8 + Math.log2(1 + p.count));
 
       for (const seg of (p.arc_points || [])) {
         if (seg.length < 2) continue;
-        ctx.beginPath();
-        seg.forEach((pt, idx) => {
-          const [x, y] = project(pt.lat, pt.lon);
-          if (idx === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
-        });
-        ctx.stroke();
+        const latlngs = seg.map((pt) => [pt.lat, pt.lon]);
+        for (const lonShift of [0, 360]) {
+          const shifted = latlngs.map(([la, lo]) => [la, lo + lonShift]);
+          const line = L.polyline(shifted, {
+            color: color,
+            weight: weight,
+            opacity: opacity
+          }).addTo(linkLayer);
+
+          line.bindTooltip(`${p.tx_grid4} ↔ ${p.rx_grid4} · ${p.band} · max ${p.max_snr} dB (${p.count} obs)`);
+          line.on('click', () => {
+            const qs = new URLSearchParams({
+              tx_grid: p.tx_grid4,
+              rx_grid: p.rx_grid4,
+              band: p.band,
+              window: state.window
+            });
+            openDrawerWithHTMX(`/ui/components/path-drawer?${qs.toString()}`);
+          });
+        }
       }
-      ctx.setLineDash([]);
     }
 
-    // SDR Nodes
+    // SDR / WebSDR Receiver Nodes
     if (isChecked('layerNodes')) {
       for (const n of state.nodes) {
-        const [x, y] = project(n.lat, n.lon);
-        ctx.fillStyle = n.online ? '#a78bfa' : '#f87171';
-        ctx.strokeStyle = '#050c17';
-        ctx.lineWidth = 1.5;
-        ctx.beginPath();
-        ctx.moveTo(x, y - 7); ctx.lineTo(x + 7, y); ctx.lineTo(x, y + 7); ctx.lineTo(x - 7, y);
-        ctx.closePath();
-        ctx.fill();
-        ctx.stroke();
+        const icon = L.divIcon({
+          className: '',
+          html: `<div class="sdr-pin${n.online ? '' : ' offline'}"></div>`,
+          iconSize: [14, 14],
+          iconAnchor: [7, 7]
+        });
+        for (const lonShift of [0, 360]) {
+          const m = L.marker([n.lat, n.lon + lonShift], { icon: icon }).addTo(nodeLayer);
+          m.bindTooltip(`${n.node_id} (${n.grid}) · ${n.online ? 'ONLINE' : 'OFFLINE'} · ${n.noise_floor_dbm} dBm`);
+          m.on('click', () => {
+            openDrawerWithHTMX(`/ui/components/node-drawer?node_id=${encodeURIComponent(n.node_id)}`);
+          });
+        }
       }
     }
   }
@@ -226,13 +448,10 @@
   async function refreshMapData() {
     const params = new URLSearchParams({
       window: state.window,
-      zoom: String(state.zoom),
+      zoom: String(map.getZoom()),
       band: state.band,
       mode: state.mode
     });
-    if (state.scale > 1.05) {
-      params.set('bbox', currentBBox());
-    }
     try {
       const [pathsRes, nodesRes] = await Promise.all([
         fetch('/v1/map/paths?' + params.toString()),
@@ -244,105 +463,59 @@
       state.paths = pathsData.paths || [];
       state.density = pathsData.density || [];
       state.nodes = nodesData.nodes || [];
-      state.meta = { degraded: pathsData.degraded, source_ages: pathsData.source_ages || {} };
 
       const countEl = document.getElementById('pathCountBadge');
       if (countEl) {
-        countEl.textContent = `${state.paths.length} paths · z${state.zoom}`;
+        countEl.textContent = `${state.paths.length} links · z${map.getZoom()}`;
       }
-      render();
+      renderDataLayers();
     } catch (_err) {
-      // UI stays interactive even when upstream API is unreachable (UI-MAP-05).
       const banner = document.getElementById('degradedBanner');
       if (banner) banner.classList.remove('hidden');
     }
   }
 
-  function openDrawerWithHTMX(url) {
-    const drawer = document.getElementById('detailDrawer');
-    if (drawer) drawer.classList.add('open');
-    if (window.htmx) {
-      window.htmx.ajax('GET', url, { target: '#drawerContent', swap: 'innerHTML' });
+  // Expose band selector for WebSDR Band Activity cards
+  window.hfPulseSelectBand = function (band) {
+    const sel = document.getElementById('bandSelect');
+    if (sel) {
+      sel.value = sel.value === band ? '' : band;
+      state.band = sel.value;
+    } else {
+      state.band = band;
     }
+    refreshMapData();
+  };
+
+  // UI Event Wiring
+  const baseSel = document.getElementById('basemapSelect');
+  if (baseSel) {
+    baseSel.addEventListener('change', (e) => {
+      const val = e.target.value;
+      if (customTileLayer && map.hasLayer(customTileLayer)) {
+        map.removeLayer(customTileLayer);
+      }
+      if (val === 'custom' && customTileLayer) {
+        vectorBaseLayer.clearLayers();
+        customTileLayer.addTo(map);
+        return;
+      }
+      state.theme = val === 'light' ? 'light' : 'dark';
+      renderVectorBasemap();
+    });
   }
 
-  // Pan & Wheel Zoom
-  canvas.addEventListener('mousedown', (e) => {
-    state.dragging = true;
-    state.dragMoved = false;
-    state.lastX = e.clientX;
-    state.lastY = e.clientY;
-  });
+  const voacapForm = document.getElementById('voacapQuickForm');
+  if (voacapForm) {
+    voacapForm.addEventListener('submit', () => {
+      const tx = document.getElementById('txGridInput');
+      const rx = document.getElementById('rxGridInput');
+      if (tx && tx.value.trim().length >= 4) state.txGrid = tx.value.trim().toUpperCase().slice(0, 6);
+      if (rx && rx.value.trim().length >= 4) state.rxGrid = rx.value.trim().toUpperCase().slice(0, 6);
+      renderQTHDXPins();
+    });
+  }
 
-  window.addEventListener('mousemove', (e) => {
-    if (!state.dragging) return;
-    const dx = e.clientX - state.lastX;
-    const dy = e.clientY - state.lastY;
-    if (Math.abs(dx) > 3 || Math.abs(dy) > 3) state.dragMoved = true;
-    state.offsetX += dx;
-    state.offsetY += dy;
-    state.lastX = e.clientX;
-    state.lastY = e.clientY;
-    clampViewport();
-    render();
-  });
-
-  window.addEventListener('mouseup', () => {
-    if (state.dragging && state.dragMoved) {
-      refreshMapData();
-    }
-    state.dragging = false;
-  });
-
-  canvas.addEventListener('wheel', (e) => {
-    e.preventDefault();
-    const factor = e.deltaY < 0 ? 1.2 : 0.85;
-    const nextScale = Math.max(1, Math.min(6, state.scale * factor));
-    if (nextScale === state.scale) return;
-    const ratio = nextScale / state.scale;
-    state.offsetX = e.clientX - (e.clientX - state.offsetX) * ratio;
-    state.offsetY = e.clientY - (e.clientY - state.offsetY) * ratio;
-    state.scale = nextScale;
-    state.zoom = Math.max(1, Math.min(10, Math.round(state.scale * 2)));
-    clampViewport();
-    render();
-    refreshMapData();
-  }, { passive: false });
-
-  // Click hit-testing -> HTMX server-rendered drawer
-  canvas.addEventListener('click', (ev) => {
-    if (state.dragMoved) return;
-    const rect = canvas.getBoundingClientRect();
-    const mx = ev.clientX - rect.left;
-    const my = ev.clientY - rect.top;
-
-    for (const n of state.nodes) {
-      const [nx, ny] = project(n.lat, n.lon);
-      if (Math.hypot(mx - nx, my - ny) < 12) {
-        openDrawerWithHTMX(`/ui/components/node-drawer?node_id=${encodeURIComponent(n.node_id)}`);
-        return;
-      }
-    }
-
-    for (const p of state.paths) {
-      const seg = (p.arc_points && p.arc_points[0]) || [];
-      if (!seg.length) continue;
-      const mid = seg[Math.floor(seg.length / 2)];
-      const [px, py] = project(mid.lat, mid.lon);
-      if (Math.hypot(mx - px, my - py) < 20) {
-        const qs = new URLSearchParams({
-          tx_grid: p.tx_grid4,
-          rx_grid: p.rx_grid4,
-          band: p.band,
-          window: state.window
-        });
-        openDrawerWithHTMX(`/ui/components/path-drawer?${qs.toString()}`);
-        return;
-      }
-    }
-  });
-
-  // Wire controls
   document.querySelectorAll('#windowBar button[data-window]').forEach((btn) => {
     btn.addEventListener('click', () => {
       document.querySelectorAll('#windowBar button[data-window]').forEach((b) => b.classList.remove('active'));
@@ -351,46 +524,59 @@
       const hiddenWin = document.getElementById('searchWindowInput');
       if (hiddenWin) hiddenWin.value = state.window;
       refreshMapData();
+      if (window.htmx) {
+        window.htmx.ajax('GET', `/ui/components/band-strip?window=${encodeURIComponent(state.window)}`, {
+          target: '#dockWebsdrBody',
+          swap: 'innerHTML'
+        });
+      }
     });
   });
 
   const bandSel = document.getElementById('bandSelect');
-  if (bandSel) bandSel.addEventListener('change', (e) => { state.band = e.target.value; refreshMapData(); });
+  if (bandSel) bandSel.addEventListener('change', (e) => { state.band = e.target.value; refreshMapData(); refreshConcentricZones(); });
 
   const modeSel = document.getElementById('modeSelect');
   if (modeSel) modeSel.addEventListener('change', (e) => { state.mode = e.target.value; refreshMapData(); });
 
-  const zoomIn = document.getElementById('zoomInBtn');
-  if (zoomIn) zoomIn.addEventListener('click', () => {
-    state.scale = Math.min(6, state.scale * 1.3);
-    state.zoom = Math.min(10, state.zoom + 1);
-    clampViewport();
-    refreshMapData();
-  });
-
-  const zoomOut = document.getElementById('zoomOutBtn');
-  if (zoomOut) zoomOut.addEventListener('click', () => {
-    state.scale = Math.max(1, state.scale / 1.3);
-    state.zoom = Math.max(1, state.zoom - 1);
-    clampViewport();
-    refreshMapData();
-  });
-
-  const resetBtn = document.getElementById('resetViewBtn');
-  if (resetBtn) resetBtn.addEventListener('click', () => {
-    state.scale = 1;
-    state.zoom = 3;
-    state.offsetX = 0;
-    state.offsetY = 0;
-    refreshMapData();
-  });
-
-  ['layerPaths', 'layerDensity', 'layerTerminator', 'layerNodes', 'layerLocal'].forEach((id) => {
+  ['layerLinks', 'layerHalos', 'layerNodes', 'layerLocal'].forEach((id) => {
     const el = document.getElementById(id);
-    if (el) el.addEventListener('change', render);
+    if (el) el.addEventListener('change', renderDataLayers);
+  });
+  const zoneToggle = document.getElementById('layerZones');
+  if (zoneToggle) zoneToggle.addEventListener('change', refreshConcentricZones);
+  const termToggle = document.getElementById('layerTerminator');
+  if (termToggle) termToggle.addEventListener('change', renderTerminator);
+  const gridToggle = document.getElementById('layerGrid');
+  if (gridToggle) gridToggle.addEventListener('change', renderMaidenheadGrid);
+
+  // Workbench Dock Tabs & Collapse
+  document.querySelectorAll('.dock-tab').forEach((tab) => {
+    tab.addEventListener('click', () => {
+      document.querySelectorAll('.dock-tab').forEach((t) => t.classList.remove('active'));
+      document.querySelectorAll('.dock-panel').forEach((p) => p.classList.remove('active'));
+      tab.classList.add('active');
+      const tabMap = { voacap: 'dockVoacap', websdr: 'dockWebsdr', solar: 'dockSolar' };
+      const targetId = tabMap[tab.dataset.tab] || 'dockVoacap';
+      const panel = document.getElementById(targetId);
+      if (panel) panel.classList.add('active');
+      const dock = document.getElementById('workbenchDock');
+      if (dock) dock.classList.remove('collapsed');
+      setTimeout(() => map.invalidateSize(), 50);
+    });
   });
 
-  // Open drawer automatically when HTMX swaps content into #drawerContent
+  const toggleDockBtn = document.getElementById('toggleDockBtn');
+  if (toggleDockBtn) {
+    toggleDockBtn.addEventListener('click', () => {
+      const dock = document.getElementById('workbenchDock');
+      if (!dock) return;
+      dock.classList.toggle('collapsed');
+      toggleDockBtn.textContent = dock.classList.contains('collapsed') ? 'Expand' : 'Minimize';
+      setTimeout(() => map.invalidateSize(), 50);
+    });
+  }
+
   document.body.addEventListener('htmx:afterSwap', (ev) => {
     if (ev.detail && ev.detail.target && ev.detail.target.id === 'drawerContent') {
       const drawer = document.getElementById('detailDrawer');
@@ -398,17 +584,21 @@
     }
   });
 
-  const isSnapshot = new URLSearchParams(window.location.search).get('snapshot') === '1';
+  map.on('zoomend', refreshMapData);
 
-  // SSE live updates (skipped in headless snapshot mode so browser reaches network idle)
   if (!isSnapshot && window.EventSource) {
     const es = new EventSource('/v1/events');
     es.addEventListener('update', () => refreshMapData());
   }
 
-  resize();
+  loadWorldBasemap();
+  renderTerminator();
+  renderMaidenheadGrid();
+  renderQTHDXPins();
+  refreshConcentricZones();
   refreshMapData();
   if (!isSnapshot) {
     setInterval(refreshMapData, 30000);
+    setInterval(renderTerminator, 300000);
   }
 })();

@@ -38,7 +38,9 @@ bin/
 *.db-journal
 *.db-wal
 *.db-shm
-data/
-cmd/app/data/
+/data/
+!internal/web/static/data/
+cmd/app//data/
+!internal/web/static/data/
 test_reports/
 coverage.out

@@ -1,0 +1,45 @@
+<div class="websdr-grid">
+  <div class="websdr-bands">
+    <div class="section-title" style="margin-top:0;">Live HF Band Activity ({{.Window}}) — Click to Filter Map</div>
+    <div class="band-meters">
+      {{range .Bands}}
+      <button type="button" class="band-meter-card{{if gt .SpotCount 0}} active-band{{end}}" onclick="window.hfPulseSelectBand && window.hfPulseSelectBand('{{.Band}}')">
+        <div class="bm-top">
+          <strong>{{.Band}}</strong>
+          <span class="muted-note">{{printf "%.1f" .CenterMHz}} MHz</span>
+        </div>
+        <div class="bm-bar"><span style="width:{{.BarPct}}%;"></span></div>
+        <div class="bm-bottom">
+          <span>{{.SpotCount}} obs</span>
+          <span>{{if gt .SpotCount 0}}{{printf "%.0f" .MaxSNR}} dB{{else}}quiet{{end}}</span>
+        </div>
+      </button>
+      {{end}}
+    </div>
+  </div>
+
+  <div class="websdr-nodes">
+    <div class="section-title" style="margin-top:0;">Active SDR Receivers (Non-Directional RX)</div>
+    {{if not .Nodes}}
+    <p class="muted-note">No SDR/WebSDR receiver nodes registered yet. Push heartbeats from <code>cmd/sdr-agent</code> or enable opt-in WebSDR links.</p>
+    {{else}}
+    <table class="band-table">
+      <thead>
+        <tr><th>Receiver</th><th>Grid</th><th>Type</th><th>Noise Floor</th><th>Occupancy</th><th>Status</th></tr>
+      </thead>
+      <tbody>
+      {{range .Nodes}}
+        <tr>
+          <td><strong>{{.NodeID}}</strong></td>
+          <td>{{.Grid}}</td>
+          <td><span class="badge sdr">{{.SourceType}}</span></td>
+          <td>{{printf "%.1f" .NoiseFloorDBm}} dBm</td>
+          <td>{{printf "%.1f" .OccupancyPct}}%</td>
+          <td><span class="badge {{if .Online}}good{{else}}bad{{end}}">{{if .Online}}ONLINE{{else}}OFFLINE{{end}}</span></td>
+        </tr>
+      {{end}}
+      </tbody>
+    </table>
+    {{end}}
+  </div>
+</div>

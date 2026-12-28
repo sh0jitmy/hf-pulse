@@ -51,6 +51,7 @@ type Dependencies struct {
 	Status    *status.Service
 	Ingest    *ingest.Service
 	WebSDR    contract.WebSDRChecker
+	Tiles     contract.TileStore
 	Auth      *auth.Authenticator
 	Limiter   *ratelimit.KeyedLimiter
 	Metrics   *telemetry.Metrics
@@ -99,11 +100,15 @@ func (s *Server) registerRoutes() {
 	s.mux.HandleFunc("GET /v1/map/paths", s.handleMapPaths)
 	s.mux.HandleFunc("GET /v1/map/nodes", s.handleMapNodes)
 	s.mux.HandleFunc("GET /v1/predict", s.handlePredict)
+	s.mux.HandleFunc("GET /v1/predict/zones", s.handlePredictZones)
 	s.mux.HandleFunc("GET /v1/status", s.handleStatus)
 	s.mux.HandleFunc("GET /v1/space-weather", s.handleSpaceWeather)
+	s.mux.HandleFunc("GET /v1/space-weather/history", s.handleSpaceWeatherHistory)
+	s.mux.HandleFunc("POST /v1/space-weather/import", s.handleSpaceWeatherImport)
 	s.mux.HandleFunc("POST /v1/ingest/sdr", s.handleIngestSDR)
 	s.mux.HandleFunc("POST /v1/websdr/check", s.handleWebSDRCheck)
 	s.mux.HandleFunc("GET /v1/events", s.handleSSE)
+	s.mux.HandleFunc("GET /tiles/{z}/{x}/{y}", s.handleLocalTile)
 
 	if s.deps.Metrics != nil && s.deps.Metrics.Registry != nil {
 		s.mux.Handle("GET /metrics", promhttp.HandlerFor(s.deps.Metrics.Registry, promhttp.HandlerOpts{}))
@@ -199,15 +204,20 @@ func (s *Server) handleMapNodes(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handlePredict(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
+	bwHz := parseFloatDefault(q.Get("bandwidth_hz"), 0)
+	if bwHz <= 0 && q.Get("mode") != "" {
+		bwHz = domain.BandwidthForMode(q.Get("mode"))
+	}
 	req := domain.PredictionRequest{
-		TXGrid:  q.Get("tx_grid"),
-		RXGrid:  q.Get("rx_grid"),
-		TXLat:   parseFloatDefault(q.Get("tx_lat"), 0),
-		TXLon:   parseFloatDefault(q.Get("tx_lon"), 0),
-		RXLat:   parseFloatDefault(q.Get("rx_lat"), 0),
-		RXLon:   parseFloatDefault(q.Get("rx_lon"), 0),
-		PowerW:  parseFloatDefault(q.Get("power_w"), 100),
-		Antenna: q.Get("antenna"),
+		TXGrid:      q.Get("tx_grid"),
+		RXGrid:      q.Get("rx_grid"),
+		TXLat:       parseFloatDefault(q.Get("tx_lat"), 0),
+		TXLon:       parseFloatDefault(q.Get("tx_lon"), 0),
+		RXLat:       parseFloatDefault(q.Get("rx_lat"), 0),
+		RXLon:       parseFloatDefault(q.Get("rx_lon"), 0),
+		PowerW:      parseFloatDefault(q.Get("power_w"), 100),
+		Antenna:     q.Get("antenna"),
+		BandwidthHz: bwHz,
 	}
 	if ts := strings.TrimSpace(q.Get("time")); ts != "" {
 		parsed, err := time.Parse(time.RFC3339, ts)
@@ -223,6 +233,31 @@ func (s *Server) handlePredict(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, resp)
+}
+
+func (s *Server) handlePredictZones(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	txGrid := strings.TrimSpace(q.Get("tx_grid"))
+	if txGrid == "" {
+		txGrid = "PM95"
+	}
+	band := strings.TrimSpace(q.Get("band"))
+	if band == "" {
+		band = "20m"
+	}
+	powerW := parseFloatDefault(q.Get("power_w"), 100)
+
+	zones, meta, err := s.deps.Predict.ConcentricZones(r.Context(), txGrid, band, powerW)
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"degraded":     meta.Degraded,
+		"generated_at": meta.GeneratedAt,
+		"source_ages":  meta.SourceAges,
+		"zones":        zones,
+	})
 }
 
 func (s *Server) handleStatus(w http.ResponseWriter, r *http.Request) {
@@ -250,6 +285,64 @@ func (s *Server) handleSpaceWeather(w http.ResponseWriter, r *http.Request) {
 		"source_ages":   meta.SourceAges,
 		"space_weather": sw,
 	})
+}
+
+func (s *Server) handleSpaceWeatherHistory(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	days := parseIntDefault(q.Get("days"), 90)
+	forecastDays := parseIntDefault(q.Get("forecast_days"), 30)
+
+	series, meta, err := s.deps.Predict.SolarHistoryAndForecast(r.Context(), days, forecastDays)
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"degraded":      meta.Degraded,
+		"generated_at":  meta.GeneratedAt,
+		"source_ages":   meta.SourceAges,
+		"model_version": series.ModelVersion,
+		"history":       series.History,
+		"forecast":      series.Forecast,
+	})
+}
+
+func (s *Server) handleSpaceWeatherImport(w http.ResponseWriter, r *http.Request) {
+	r.Body = http.MaxBytesReader(w, r.Body, 4<<20) // 4 MiB CSV cap
+	saved, err := s.deps.Predict.ImportSpaceWeatherCSV(r.Context(), r.Body, "csv-import")
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"imported": saved,
+	})
+}
+
+func (s *Server) handleLocalTile(w http.ResponseWriter, r *http.Request) {
+	if s.deps.Tiles == nil || !s.deps.Tiles.Enabled() {
+		http.NotFound(w, r)
+		return
+	}
+	z, errZ := strconv.Atoi(r.PathValue("z"))
+	x, errX := strconv.Atoi(r.PathValue("x"))
+	yRaw := strings.TrimSuffix(r.PathValue("y"), ".png")
+	yRaw = strings.TrimSuffix(yRaw, ".jpg")
+	yRaw = strings.TrimSuffix(yRaw, ".webp")
+	y, errY := strconv.Atoi(yRaw)
+	if errZ != nil || errX != nil || errY != nil {
+		http.NotFound(w, r)
+		return
+	}
+	data, ct, found, err := s.deps.Tiles.GetTile(r.Context(), z, x, y)
+	if err != nil || !found {
+		http.NotFound(w, r)
+		return
+	}
+	w.Header().Set("Content-Type", ct)
+	w.Header().Set("Cache-Control", "public, max-age=86400")
+	w.WriteHeader(http.StatusOK)
+	_, _ = w.Write(data)
 }
 
 func (s *Server) handleIngestSDR(w http.ResponseWriter, r *http.Request) {

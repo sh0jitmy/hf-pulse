@@ -81,6 +81,7 @@ build:
 	@CGO_ENABLED=0 go build -v -o bin/api ./cmd/api
 	@CGO_ENABLED=0 go build -v -o bin/ingestor ./cmd/ingestor
 	@CGO_ENABLED=0 go build -v -o bin/sdr-agent ./cmd/sdr-agent
+	@CGO_ENABLED=0 go build -v -o bin/tile-fetch ./cmd/tile-fetch
 
 run: build
 	@echo "==> Starting local standalone servers..."
