@@ -1,0 +1,91 @@
+name: Frontend CI & Pages
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+    branches: [ main ]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: "pages"
+  cancel-in-progress: false
+
+jobs:
+  frontend-e2e:
+    name: Standalone HTMX Frontend E2E & Pages Gate
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Set up Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: 'go.mod'
+          cache: true
+
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.11'
+
+      - name: Run Standalone Frontend E2E Test & Headless Chrome Suite
+        id: run_e2e
+        run: make frontend-e2e
+
+      - name: Verify GitHub Pages Artifact (PR Gate)
+        run: make pages-check
+
+      - name: Upload Test Reports & Snapshots
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: frontend-e2e-reports
+          path: |
+            test_reports/
+            docs/images/
+          retention-days: 14
+
+      - name: Upload GitHub Pages Artifact
+        if: success() && github.ref == 'refs/heads/main'
+        uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
+        with:
+          path: test_reports/
+
+  deploy-pages:
+    name: Deploy UI & E2E Report to GitHub Pages
+    runs-on: ubuntu-latest
+    needs: frontend-e2e
+    if: success() && github.ref == 'refs/heads/main'
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
+
+      - name: Verify Live GitHub Pages Deployment
+        env:
+          PAGE_URL: ${{ steps.deployment.outputs.page_url }}
+        run: |
+          echo "Verifying live GitHub Pages at ${PAGE_URL}..."
+          for i in $(seq 1 10); do
+            if curl -sfL "${PAGE_URL}" | grep -q 'hf-pulse'; then
+              echo "✅ Root page OK: ${PAGE_URL}"
+              curl -sfL "${PAGE_URL}demo/index.html" | grep -q 'radarCanvas'
+              echo "✅ SSG Demo OK: ${PAGE_URL}demo/index.html"
+              curl -sfL "${PAGE_URL}e2e_tests.html" | grep -q 'html'
+              echo "✅ E2E Report OK: ${PAGE_URL}e2e_tests.html"
+              exit 0
+            fi
+            sleep 5
+          done
+          echo "❌ Live GitHub Pages smoke check failed for ${PAGE_URL}"
+          exit 1

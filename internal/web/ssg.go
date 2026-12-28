@@ -29,14 +29,14 @@ import (
 )
 
 const (
-	ssgDirPerm  = 0o750
-	ssgFilePerm = 0o600
+	ssgDirPerm  = 0o755
+	ssgFilePerm = 0o644
 )
 
 // ExportStaticSite renders the standalone HTMX Radar UI and copies embedded static assets
 // into outDir for offline archival or GitHub Pages deployment (golang-htmx-frontend SSG).
 func (s *UIServer) ExportStaticSite(outDir string, data PageData) error {
-	if err := os.MkdirAll(outDir, ssgDirPerm); err != nil {
+	if err := os.MkdirAll(outDir, ssgDirPerm); err != nil { // #nosec G301 -- public SSG output directory
 		return fmt.Errorf("create ssg output dir: %w", err)
 	}
 	if data.Title == "" {
@@ -59,7 +59,7 @@ func (s *UIServer) ExportStaticSite(outDir string, data PageData) error {
 	if err := s.pageTmpl.ExecuteTemplate(&buf, "layout", data); err != nil {
 		return fmt.Errorf("render ssg index.html: %w", err)
 	}
-	if err := os.WriteFile(filepath.Join(outDir, "index.html"), buf.Bytes(), ssgFilePerm); err != nil {
+	if err := os.WriteFile(filepath.Join(outDir, "index.html"), buf.Bytes(), ssgFilePerm); err != nil { // #nosec G306 -- public SSG HTML asset
 		return fmt.Errorf("write ssg index.html: %w", err)
 	}
 
@@ -73,12 +73,12 @@ func (s *UIServer) ExportStaticSite(outDir string, data PageData) error {
 		}
 		target := filepath.Join(outDir, "static", filepath.FromSlash(rel))
 		if d.IsDir() {
-			return os.MkdirAll(target, ssgDirPerm)
+			return os.MkdirAll(target, ssgDirPerm) // #nosec G301 -- public SSG static directory
 		}
 		raw, rerr := fs.ReadFile(subStatic, rel)
 		if rerr != nil {
 			return fmt.Errorf("read static asset %s: %w", rel, rerr)
 		}
-		return os.WriteFile(target, raw, ssgFilePerm)
+		return os.WriteFile(target, raw, ssgFilePerm) // #nosec G306 -- public SSG static asset
 	})
 }
