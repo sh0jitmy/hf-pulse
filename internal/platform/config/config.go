@@ -51,6 +51,8 @@ type Config struct {
 	WebSDRBaseURL    string
 	TileURL          string
 	TileAttribution  string
+	TileMBTilesPath  string
+	TileDir          string
 
 	// Connectors
 	NOAASWPC    ConnectorConfig
@@ -89,6 +91,8 @@ func Load() Config {
 		WebSDRBaseURL:    getEnv("HF_PULSE_WEBSDR_BASE_URL", "http://websdr.ewi.utwente.nl:8901"),
 		TileURL:          os.Getenv("HF_PULSE_TILE_URL"),
 		TileAttribution:  os.Getenv("HF_PULSE_TILE_ATTRIBUTION"),
+		TileMBTilesPath:  os.Getenv("HF_PULSE_TILE_MBTILES"),
+		TileDir:          os.Getenv("HF_PULSE_TILE_DIR"),
 
 		NOAASWPC: ConnectorConfig{
 			Enabled:         getBool("HF_PULSE_NOAA_ENABLED", true),

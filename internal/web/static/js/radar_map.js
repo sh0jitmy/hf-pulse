@@ -41,10 +41,19 @@
   // Layer groups (rendered from bottom to top)
   const vectorBaseLayer = L.layerGroup().addTo(map);
   const customTileLayer = customTileURL
-    ? L.tileLayer(customTileURL, { attribution: customTileAttr, maxZoom: 18 })
+    ? L.tileLayer(customTileURL, {
+        attribution: customTileAttr,
+        maxZoom: 18,
+        // Transparent 1x1 PNG on 404 so missing local tiles seamlessly reveal Natural Earth vector below.
+        errorTileUrl: 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII='
+      })
     : null;
+  if (customTileLayer) {
+    customTileLayer.addTo(map);
+  }
   const terminatorLayer = L.layerGroup().addTo(map);
   const gridLayer = L.layerGroup().addTo(map);
+  const zoneLayer = L.layerGroup().addTo(map);
   const haloLayer = L.layerGroup().addTo(map);
   const linkLayer = L.layerGroup().addTo(map);
   const localLayer = L.layerGroup().addTo(map);
@@ -220,6 +229,78 @@
     }
   }
 
+  // Concentric HF Propagation Zones (Ground wave -> Skip/Dead zone -> 1-hop -> 2-hop Skywave)
+  async function refreshConcentricZones() {
+    zoneLayer.clearLayers();
+    if (!isChecked('layerZones')) return;
+    const band = state.band || '20m';
+    const pw = document.getElementById('powerInput');
+    const qs = new URLSearchParams({
+      tx_grid: state.txGrid,
+      band: band,
+      power_w: pw ? pw.value : '100'
+    });
+    try {
+      const res = await fetch('/v1/predict/zones?' + qs.toString());
+      if (!res.ok) return;
+      const data = await res.json();
+      const z = data.zones;
+      if (!z) return;
+
+      for (const lonShift of [0, 360]) {
+        const center = [z.tx_lat, z.tx_lon + lonShift];
+        // 2-Hop Skywave outer reach
+        L.circle(center, {
+          radius: z.two_hop_outer_km * 1000,
+          color: 'rgba(56, 189, 248, 0.25)',
+          weight: 1,
+          dashArray: '4 6',
+          fillColor: '#38bdf8',
+          fillOpacity: 0.03,
+          interactive: false
+        }).addTo(zoneLayer);
+
+        // 1-Hop Skywave coverage zone
+        L.circle(center, {
+          radius: z.one_hop_outer_km * 1000,
+          color: 'rgba(34, 197, 94, 0.45)',
+          weight: 1.5,
+          fillColor: '#22c55e',
+          fillOpacity: 0.07
+        })
+          .bindTooltip(`1-Hop Skywave (${z.band}, ${z.freq_mhz} MHz) · Est. E=${z.est_one_hop_field_dbuvm} dBµV/m · ${z.est_one_hop_s_meter} · C/N=${z.est_one_hop_cn_db} dB`)
+          .addTo(zoneLayer);
+
+        // Skip (Dead) Zone boundary when frequency > foF2
+        if (!z.nvis_active && z.skip_zone_outer_km > z.ground_wave_km) {
+          L.circle(center, {
+            radius: z.skip_zone_outer_km * 1000,
+            color: 'rgba(245, 158, 11, 0.65)',
+            weight: 1.5,
+            dashArray: '6 5',
+            fillColor: '#050c17',
+            fillOpacity: 0.22
+          })
+            .bindTooltip(`Skip (Dead) Zone: ${z.ground_wave_km}–${z.skip_zone_outer_km} km (foF2=${z.fof2_mhz} MHz)`)
+            .addTo(zoneLayer);
+        }
+
+        // Ground Wave omnidirectional circle
+        L.circle(center, {
+          radius: z.ground_wave_km * 1000,
+          color: '#34d399',
+          weight: 1.5,
+          fillColor: '#34d399',
+          fillOpacity: 0.22
+        })
+          .bindTooltip(`Ground Wave Zone (~${z.ground_wave_km} km)`)
+          .addTo(zoneLayer);
+      }
+    } catch (_err) {
+      // Ignore transient errors
+    }
+  }
+
   function renderQTHDXPins() {
     qthDxLayer.clearLayers();
     const txLL = gridToLatLon(state.txGrid) || [35.5, 139.0];
@@ -244,6 +325,7 @@
       state.txGrid = latLonToGrid4(pos.lat, pos.lng);
       qthMarker.setIcon(makePinIcon(`QTH ${state.txGrid}`, 'qth-pin'));
       triggerVOACAPRefresh();
+      refreshConcentricZones();
     });
 
     dxMarker.on('dragend', () => {
@@ -452,7 +534,7 @@
   });
 
   const bandSel = document.getElementById('bandSelect');
-  if (bandSel) bandSel.addEventListener('change', (e) => { state.band = e.target.value; refreshMapData(); });
+  if (bandSel) bandSel.addEventListener('change', (e) => { state.band = e.target.value; refreshMapData(); refreshConcentricZones(); });
 
   const modeSel = document.getElementById('modeSelect');
   if (modeSel) modeSel.addEventListener('change', (e) => { state.mode = e.target.value; refreshMapData(); });
@@ -461,6 +543,8 @@
     const el = document.getElementById(id);
     if (el) el.addEventListener('change', renderDataLayers);
   });
+  const zoneToggle = document.getElementById('layerZones');
+  if (zoneToggle) zoneToggle.addEventListener('change', refreshConcentricZones);
   const termToggle = document.getElementById('layerTerminator');
   if (termToggle) termToggle.addEventListener('change', renderTerminator);
   const gridToggle = document.getElementById('layerGrid');
@@ -472,7 +556,8 @@
       document.querySelectorAll('.dock-tab').forEach((t) => t.classList.remove('active'));
       document.querySelectorAll('.dock-panel').forEach((p) => p.classList.remove('active'));
       tab.classList.add('active');
-      const targetId = tab.dataset.tab === 'websdr' ? 'dockWebsdr' : 'dockVoacap';
+      const tabMap = { voacap: 'dockVoacap', websdr: 'dockWebsdr', solar: 'dockSolar' };
+      const targetId = tabMap[tab.dataset.tab] || 'dockVoacap';
       const panel = document.getElementById(targetId);
       if (panel) panel.classList.add('active');
       const dock = document.getElementById('workbenchDock');
@@ -510,6 +595,7 @@
   renderTerminator();
   renderMaidenheadGrid();
   renderQTHDXPins();
+  refreshConcentricZones();
   refreshMapData();
   if (!isSnapshot) {
     setInterval(refreshMapData, 30000);

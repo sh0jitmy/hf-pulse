@@ -20,6 +20,7 @@ package predict
 import (
 	"context"
 	"fmt"
+	"io"
 	"time"
 
 	"golang.org/x/sync/singleflight"
@@ -148,6 +149,57 @@ func (s *Service) Predict24h(ctx context.Context, req domain.PredictionRequest) 
 		return domain.PropagationMatrix24h{}, meta, err
 	}
 	return mat, meta, nil
+}
+
+// ConcentricZones computes omnidirectional HF ground-wave, skip-zone, and skywave radii around txGrid.
+func (s *Service) ConcentricZones(ctx context.Context, txGrid, band string, powerW float64) (domain.ConcentricPropagationZones, domain.ResponseMeta, error) {
+	now := time.Now().UTC()
+	sw, meta := s.currentSpaceWeatherAndMeta(ctx, now)
+	zones, err := domain.EvaluateConcentricZones(txGrid, band, powerW, sw, now)
+	if err != nil {
+		return domain.ConcentricPropagationZones{}, meta, err
+	}
+	return zones, meta, nil
+}
+
+// SolarHistoryAndForecast returns historical SSN/SFI observations (facts) and time-series forecast (model).
+func (s *Service) SolarHistoryAndForecast(ctx context.Context, historyDays, forecastDays int) (domain.SolarSeriesResult, domain.ResponseMeta, error) {
+	now := time.Now().UTC()
+	if historyDays <= 0 {
+		historyDays = 90
+	}
+	meta := BuildResponseMeta(ctx, s.repo, s.staleAfter, now)
+
+	var history []domain.SpaceWeather
+	if s.repo != nil {
+		since := now.AddDate(0, 0, -historyDays)
+		rows, err := s.repo.QuerySpaceWeatherHistory(ctx, since, 1000)
+		if err != nil {
+			meta.Degraded = true
+		} else {
+			history = rows
+		}
+	}
+	res := domain.ForecastSolarSeries(history, forecastDays)
+	return res, meta, nil
+}
+
+// ImportSpaceWeatherCSV parses and persists historical solar/geomagnetic CSV records.
+func (s *Service) ImportSpaceWeatherCSV(ctx context.Context, r io.Reader, sourceID string) (int, error) {
+	items, err := domain.ParseSpaceWeatherCSV(r, sourceID)
+	if err != nil {
+		return 0, err
+	}
+	if len(items) == 0 {
+		return 0, nil
+	}
+	saved, err := s.repo.SaveSpaceWeatherBatch(ctx, items)
+	if err != nil {
+		return 0, err
+	}
+	latest := items[len(items)-1]
+	_ = s.repo.RecordSourceHealth(ctx, latest.SourceID, latest.ObservedAt, true, "")
+	return saved, nil
 }
 
 func (s *Service) currentSpaceWeatherAndMeta(ctx context.Context, now time.Time) (domain.SpaceWeather, domain.ResponseMeta) {

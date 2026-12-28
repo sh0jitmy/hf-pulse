@@ -163,14 +163,19 @@ func TestHTMXRadarPagesAndPartials(t *testing.T) {
 			contains: []string{"HF Propagation Predictor", "20m", "hf-pulse-ionos-v1"},
 		},
 		{
-			name:     "HTMX VOACAP 24h Matrix Partial",
-			path:     "/ui/components/voacap-matrix?tx_grid=PM95&rx_grid=CM87&power_w=100&antenna=yagi",
-			contains: []string{"voacap-matrix", "PM95", "CM87", "23Z", "20m"},
+			name:     "HTMX VOACAP 24h Matrix Partial (Field Strength / CW)",
+			path:     "/ui/components/voacap-matrix?tx_grid=PM95&rx_grid=CM87&power_w=100&antenna=yagi&metric=field&mode=CW",
+			contains: []string{"voacap-matrix", "PM95", "CM87", "23Z", "20m", "E (dBµV/m)"},
 		},
 		{
 			name:     "HTMX WebSDR Band Strip Partial",
 			path:     "/ui/components/band-strip?window=15m",
 			contains: []string{"Live HF Band Activity", "20m", "sdr-tokyo-01", "ONLINE"},
+		},
+		{
+			name:     "HTMX Solar History & SSN Forecast Partial",
+			path:     "/ui/components/solar-history?days=90&forecast_days=30",
+			contains: []string{"Sunspot Number (SSN)", "holt-bartels27-v1", "Import CSV"},
 		},
 	}
 

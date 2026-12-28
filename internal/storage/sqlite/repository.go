@@ -206,6 +206,90 @@ ON CONFLICT(source_id, observed_at) DO UPDATE SET
 	return nil
 }
 
+// SaveSpaceWeatherBatch persists multiple space weather snapshots inside a single transaction.
+func (r *Repository) SaveSpaceWeatherBatch(ctx context.Context, items []domain.SpaceWeather) (int, error) {
+	if len(items) == 0 {
+		return 0, nil
+	}
+	tx, err := r.db.BeginTx(ctx, nil)
+	if err != nil {
+		return 0, fmt.Errorf("begin sw batch tx: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	stmt, err := tx.PrepareContext(ctx, `
+INSERT INTO space_weather (
+	source_id, observed_at, sfi, ssn, k_index, a_index, storm_alert, ttl_sec, stale
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+ON CONFLICT(source_id, observed_at) DO UPDATE SET
+	sfi = excluded.sfi,
+	ssn = excluded.ssn,
+	k_index = excluded.k_index,
+	a_index = excluded.a_index,
+	storm_alert = excluded.storm_alert,
+	ttl_sec = excluded.ttl_sec,
+	stale = excluded.stale
+`)
+	if err != nil {
+		return 0, fmt.Errorf("prepare sw batch: %w", err)
+	}
+	defer func() { _ = stmt.Close() }()
+
+	saved := 0
+	for i := range items {
+		sw := items[i]
+		if _, err := stmt.ExecContext(ctx,
+			sw.SourceID, sw.ObservedAt.UTC().Unix(),
+			sw.SFI, sw.SSN, sw.KIndex, sw.AIndex, sw.StormAlert, sw.TTLSec, boolToInt(sw.Stale),
+		); err != nil {
+			return saved, fmt.Errorf("upsert sw[%d]: %w", i, err)
+		}
+		saved++
+	}
+	if err := tx.Commit(); err != nil {
+		return 0, fmt.Errorf("commit sw batch: %w", err)
+	}
+	return saved, nil
+}
+
+// QuerySpaceWeatherHistory returns space weather snapshots ordered chronologically (observed_at ASC).
+func (r *Repository) QuerySpaceWeatherHistory(ctx context.Context, since time.Time, limit int) ([]domain.SpaceWeather, error) {
+	if limit <= 0 {
+		limit = 365
+	}
+	rows, err := r.db.QueryContext(ctx, `
+SELECT source_id, observed_at, sfi, ssn, k_index, a_index, storm_alert, ttl_sec, stale
+FROM space_weather
+WHERE observed_at >= ?
+ORDER BY observed_at ASC
+LIMIT ?
+`, since.UTC().Unix(), limit)
+	if err != nil {
+		return nil, fmt.Errorf("query space weather history: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+
+	var out []domain.SpaceWeather
+	for rows.Next() {
+		var sw domain.SpaceWeather
+		var obsUnix int64
+		var staleInt int
+		if err := rows.Scan(
+			&sw.SourceID, &obsUnix, &sw.SFI, &sw.SSN, &sw.KIndex, &sw.AIndex,
+			&sw.StormAlert, &sw.TTLSec, &staleInt,
+		); err != nil {
+			return nil, fmt.Errorf("scan space weather history: %w", err)
+		}
+		sw.ObservedAt = time.Unix(obsUnix, 0).UTC()
+		sw.Stale = staleInt != 0
+		out = append(out, sw)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("iterate space weather history: %w", err)
+	}
+	return out, nil
+}
+
 // LatestSpaceWeather returns the newest space weather snapshot ordered by observed_at DESC.
 func (r *Repository) LatestSpaceWeather(ctx context.Context) (*domain.SpaceWeather, error) {
 	row := r.db.QueryRowContext(ctx, `

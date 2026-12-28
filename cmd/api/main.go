@@ -39,6 +39,7 @@ import (
 	"github.com/sh0jitmy/hf-pulse/internal/platform/ratelimit"
 	"github.com/sh0jitmy/hf-pulse/internal/platform/telemetry"
 	"github.com/sh0jitmy/hf-pulse/internal/storage/sqlite"
+	"github.com/sh0jitmy/hf-pulse/internal/storage/tiles"
 	"github.com/sh0jitmy/hf-pulse/internal/version"
 	"github.com/sh0jitmy/hf-pulse/internal/web"
 )
@@ -83,11 +84,23 @@ func main() {
 	statusSvc := status.NewService(repo, predSvc, metrics, cfg.StaleAfter)
 	ingestSvc := ingest.NewService(repo, nil, nil, logger, metrics)
 
+	tileStore, terr := tiles.Open(ctx, cfg.TileMBTilesPath, cfg.TileDir)
+	if terr != nil {
+		logger.Warn("failed to open local tile store; falling back to vector basemap", "err", terr)
+	} else if tileStore != nil {
+		defer func() { _ = tileStore.Close() }()
+	}
+
+	tileURL := cfg.TileURL
+	if tileURL == "" && tileStore != nil && tileStore.Enabled() {
+		tileURL = "/tiles/{z}/{x}/{y}.png"
+	}
+
 	uiSrv, err := web.NewUIServer(web.Dependencies{
 		MapQuery:        mapSvc,
 		Predict:         predSvc,
 		Status:          statusSvc,
-		TileURL:         cfg.TileURL,
+		TileURL:         tileURL,
 		TileAttribution: cfg.TileAttribution,
 	})
 	if err != nil {
@@ -101,6 +114,7 @@ func main() {
 		Status:    statusSvc,
 		Ingest:    ingestSvc,
 		WebSDR:    websdrChecker,
+		Tiles:     tileStore,
 		Auth:      auth.NewAuthenticator(cfg.IngestTokens),
 		Limiter:   ratelimit.NewKeyedLimiter(cfg.QueryRatePerSec, cfg.QueryBurst),
 		Metrics:   metrics,

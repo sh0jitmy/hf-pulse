@@ -77,6 +77,7 @@
 
     <aside class="layers-overlay" aria-label="Map Layers">
       <div class="layers-title">Layers</div>
+      <label><input type="checkbox" id="layerZones" checked /> HF Concentric Zones</label>
       <label><input type="checkbox" id="layerLinks" checked /> Observed Links (↔)</label>
       <label><input type="checkbox" id="layerHalos" checked /> Reception Density</label>
       <label><input type="checkbox" id="layerTerminator" checked /> Solar Greyline</label>
@@ -112,13 +113,14 @@
     <div class="dock-tabs">
       <button type="button" class="dock-tab active" data-tab="voacap">24h Propagation Chart (Band × UTC)</button>
       <button type="button" class="dock-tab" data-tab="websdr">HF Band Activity &amp; SDR Receivers</button>
-      <span class="dock-hint">HF propagation is reciprocal (↔); Local SDR detections are non-directional RF energy rings.</span>
+      <button type="button" class="dock-tab" data-tab="solar">Solar History &amp; SSN Forecast</button>
+      <span class="dock-hint">HF skywave is omnidirectional/concentric (Ground → Skip → 1-hop/2-hop).</span>
       <button type="button" id="toggleDockBtn" class="dock-collapse">Minimize</button>
     </div>
 
     <div class="dock-panel active" id="dockVoacap">
       <div id="dockVoacapBody"
-           hx-get="/ui/components/voacap-matrix?tx_grid=PM95&rx_grid=CM87&power_w=100&antenna=yagi"
+           hx-get="/ui/components/voacap-matrix?tx_grid=PM95&rx_grid=CM87&power_w=100&antenna=yagi&metric=rel&mode=SSB"
            hx-trigger="load"
            hx-swap="innerHTML">
         <p class="muted-note">Loading 24-hour propagation chart...</p>
@@ -131,6 +133,15 @@
            hx-trigger="load, every 30s"
            hx-swap="innerHTML">
         <p class="muted-note">Loading HF band activity &amp; SDR receiver directory...</p>
+      </div>
+    </div>
+
+    <div class="dock-panel" id="dockSolar">
+      <div id="dockSolarBody"
+           hx-get="/ui/components/solar-history?days=90&forecast_days=30"
+           hx-trigger="load"
+           hx-swap="innerHTML">
+        <p class="muted-note">Loading SSN/SFI history and time-series forecast...</p>
       </div>
     </div>
   </section>

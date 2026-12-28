@@ -2,13 +2,34 @@
 <p class="badge bad">{{.ErrorMsg}}</p>
 {{else if .Matrix}}
 <div class="voacap-meta">
-  <span><strong>{{.Matrix.TXGrid}} ↔ {{.Matrix.RXGrid}}</strong> · {{printf "%.0f" .Matrix.DistanceKM}} km · Short-Path Azimuth {{printf "%.0f" .Matrix.BearingDeg}}°</span>
-  <span>SFI <strong>{{printf "%.0f" .Matrix.SpaceWeather.SFI}}</strong> · Kp <strong>{{printf "%.1f" .Matrix.SpaceWeather.KIndex}}</strong> · Model <span class="badge model">{{.Matrix.ModelVersion}}</span></span>
+  <span><strong>{{.Matrix.TXGrid}} ↔ {{.Matrix.RXGrid}}</strong> · {{printf "%.0f" .Matrix.DistanceKM}} km · Az {{printf "%.0f" .Matrix.BearingDeg}}° · SFI <strong>{{printf "%.0f" .Matrix.SpaceWeather.SFI}}</strong> · Kp <strong>{{printf "%.1f" .Matrix.SpaceWeather.KIndex}}</strong></span>
+  <form class="inline-form"
+        hx-get="/ui/components/voacap-matrix"
+        hx-target="#dockVoacapBody"
+        hx-swap="innerHTML">
+    <input type="hidden" name="tx_grid" value="{{.Matrix.TXGrid}}" />
+    <input type="hidden" name="rx_grid" value="{{.Matrix.RXGrid}}" />
+    <input type="hidden" name="power_w" value="{{printf "%.0f" .PowerW}}" />
+    <input type="hidden" name="antenna" value="{{.Antenna}}" />
+    <select name="metric" onchange="this.form.requestSubmit()" aria-label="Display Metric">
+      <option value="rel"{{if eq .Metric "rel"}} selected{{end}}>REL (%)</option>
+      <option value="snr"{{if eq .Metric "snr"}} selected{{end}}>S/N (dB)</option>
+      <option value="cn"{{if eq .Metric "cn"}} selected{{end}}>C/N (dB)</option>
+      <option value="field"{{if eq .Metric "field"}} selected{{end}}>E (dBµV/m)</option>
+      <option value="smeter"{{if eq .Metric "smeter"}} selected{{end}}>S-Meter</option>
+    </select>
+    <select name="mode" onchange="this.form.requestSubmit()" aria-label="Receiver Bandwidth Mode">
+      <option value="SSB"{{if eq .Mode "SSB"}} selected{{end}}>SSB (2.4 kHz)</option>
+      <option value="CW"{{if eq .Mode "CW"}} selected{{end}}>CW (500 Hz)</option>
+      <option value="FT8"{{if eq .Mode "FT8"}} selected{{end}}>FT8 (2.5 kHz)</option>
+      <option value="AM"{{if eq .Mode "AM"}} selected{{end}}>AM (6.0 kHz)</option>
+    </select>
+  </form>
   <span class="legend">
-    <i class="cell-strong"></i>≥75%
-    <i class="cell-good"></i>50–74%
-    <i class="cell-marginal"></i>25–49%
-    <i class="cell-weak"></i>10–24%
+    <i class="cell-strong"></i>Strong
+    <i class="cell-good"></i>Good
+    <i class="cell-marginal"></i>Marginal
+    <i class="cell-weak"></i>Weak
     <i class="cell-closed"></i>Closed
   </span>
 </div>
@@ -28,8 +49,8 @@
         <td class="band-col"><strong>{{.Band}}</strong> <span class="muted-note">{{printf "%.1f" .FreqMHz}}</span></td>
         {{range .Cells}}
         <td class="vcell cell-{{.Tier}}{{if eq .HourUTC $.Matrix.CurrentHour}} now-col{{end}}"
-            title="{{.HourUTC}}:00 UTC — Reliability {{.ReliabilityPct}}%, Est. SNR {{printf "%.1f" .SNR}} dB">
-          {{.ReliabilityPct}}
+            title="{{.HourUTC}}:00 UTC — REL {{.ReliabilityPct}}% | S/N {{printf "%.1f" .SNR}} dB | C/N {{printf "%.1f" .CNdB}} dB | E {{printf "%.1f" .FieldStrengthDBuVm}} dBµV/m | {{.SMeter}} ({{printf "%.0f" .RxPowerDBm}} dBm)">
+          {{if eq $.Metric "snr"}}{{printf "%.0f" .SNR}}{{else if eq $.Metric "cn"}}{{printf "%.0f" .CNdB}}{{else if eq $.Metric "field"}}{{printf "%.0f" .FieldStrengthDBuVm}}{{else if eq $.Metric "smeter"}}{{.SMeter}}{{else}}{{.ReliabilityPct}}{{end}}
         </td>
         {{end}}
       </tr>

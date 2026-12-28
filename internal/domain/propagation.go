@@ -113,15 +113,175 @@ const (
 	relWeakThreshold     = 10
 	relSNRFloorDB        = -26.0
 	relSNRSpanDB         = 34.0
+
+	// RF noise floor, receiver bandwidth, and field-strength conversion constants (ITU-R P.372 / 50 ohm).
+	defaultBandwidthHz        = 2400.0 // Standard SSB/HF channel bandwidth
+	cwBandwidthHz             = 500.0
+	ft8BandwidthHz            = 2500.0
+	amBandwidthHz             = 6000.0
+	thermalNoiseDBmPerHz      = -174.0
+	hfExternalNoiseRefFreqMHz = 10.0
+	hfExternalNoiseAt10MHzDB  = 38.0 // Quiet residential external noise figure Fa at 10 MHz (dB above kTB)
+	hfExternalNoiseFreqSlope  = 24.0 // Fa decreases with log10(f/10MHz) across HF
+	cnToSNBandwidthRefHz      = 2400.0
+	// E(dBuV/m) = Pr(dBm) + 77.2 + 20*log10(f_MHz) for isotropic antenna in 50-ohm system.
+	fieldStrengthIsoConstDB = 77.2
+	fieldStrengthFreqFactor = 20.0
+
+	// IARU S-Meter scale constants (S9 = -73 dBm, 6 dB per S-unit).
+	sMeterS9DBm      = -73.0
+	sMeterDBPerUnit  = 6.0
+	sMeterBaseUnit   = 9
+	sMeterMinUnit    = 0
+	sMeterOverStepDB = 10
+	sMeterMaxOverDB  = 60
+
+	// HF concentric propagation zone geometry constants (km).
+	f2VirtualHeightKM      = 300.0
+	groundWaveRefFreqMHz   = 3.5
+	groundWaveBaseRadiusKM = 110.0
+	groundWaveMinRadiusKM  = 35.0
+	oneHopMaxRadiusKM      = 3400.0
+	twoHopMaxRadiusKM      = 6800.0
+	skipZoneMaxRadiusKM    = 2600.0
 )
 
-// HourlyCell holds reliability (%) and SNR (dB) for a single UTC hour on one HF band.
+// BandwidthForMode returns the nominal receiver passband in Hz for an HF operating mode.
+func BandwidthForMode(mode string) float64 {
+	switch strings.ToUpper(strings.TrimSpace(mode)) {
+	case "CW":
+		return cwBandwidthHz
+	case "FT8", "DIGI", "WSPR":
+		return ft8BandwidthHz
+	case "AM":
+		return amBandwidthHz
+	default:
+		return defaultBandwidthHz
+	}
+}
+
+// FormatSMeter converts a 50-ohm receiver input power in dBm to standard IARU S-meter notation.
+func FormatSMeter(rxPowerDBm float64) string {
+	if rxPowerDBm >= sMeterS9DBm {
+		over := int(math.Round((rxPowerDBm-sMeterS9DBm)/float64(sMeterOverStepDB))) * sMeterOverStepDB
+		if over <= 0 {
+			return "S9"
+		}
+		if over > sMeterMaxOverDB {
+			over = sMeterMaxOverDB
+		}
+		return fmt.Sprintf("S9+%d", over)
+	}
+	diffUnits := int(math.Round((sMeterS9DBm - rxPowerDBm) / sMeterDBPerUnit))
+	unit := sMeterBaseUnit - diffUnits
+	if unit <= sMeterMinUnit {
+		return "S0"
+	}
+	return fmt.Sprintf("S%d", unit)
+}
+
+// HFNoiseFloorDBm approximates the ITU-R P.372 external atmospheric/man-made HF noise floor
+// at freqMHz within bandwidthHz (dBm).
+func HFNoiseFloorDBm(freqMHz, bandwidthHz float64) float64 {
+	if freqMHz <= 0 {
+		freqMHz = defaultCenterMHz
+	}
+	if bandwidthHz <= 0 {
+		bandwidthHz = defaultBandwidthHz
+	}
+	fa := hfExternalNoiseAt10MHzDB - hfExternalNoiseFreqSlope*math.Log10(freqMHz/hfExternalNoiseRefFreqMHz)
+	if fa < 0 {
+		fa = 0
+	}
+	return math.Round((thermalNoiseDBmPerHz+fa+powerLogFactorDB*math.Log10(bandwidthHz))*roundOneDecimal) / roundOneDecimal
+}
+
+// ConcentricPropagationZones describes HF omnidirectional coverage geometry centered at QTH:
+// Ground wave circle -> Skip (dead) zone ring -> 1-hop Skywave ring -> 2-hop Skywave ring.
+type ConcentricPropagationZones struct {
+	TXGrid            string  `json:"tx_grid"`
+	TXLat             float64 `json:"tx_lat"`
+	TXLon             float64 `json:"tx_lon"`
+	Band              string  `json:"band"`
+	FreqMHz           float64 `json:"freq_mhz"`
+	FoF2MHz           float64 `json:"fof2_mhz"`
+	GroundWaveKM      float64 `json:"ground_wave_km"`
+	SkipZoneOuterKM   float64 `json:"skip_zone_outer_km"`
+	OneHopOuterKM     float64 `json:"one_hop_outer_km"`
+	TwoHopOuterKM     float64 `json:"two_hop_outer_km"`
+	NVISActive        bool    `json:"nvis_active"`
+	EstOneHopFieldDBu float64 `json:"est_one_hop_field_dbuvm"`
+	EstOneHopSMeter   string  `json:"est_one_hop_s_meter"`
+	EstOneHopCNdB     float64 `json:"est_one_hop_cn_db"`
+}
+
+// EvaluateConcentricZones computes omnidirectional HF ground-wave, skip-zone, and
+// 1-hop/2-hop skywave radii around txGrid for a given band and space weather state.
+func EvaluateConcentricZones(txGrid, band string, powerW float64, sw SpaceWeather, now time.Time) (ConcentricPropagationZones, error) {
+	lat, lon, norm, err := resolvePredictionPoint(txGrid, 0, 0)
+	if err != nil {
+		return ConcentricPropagationZones{}, fmt.Errorf("invalid tx_grid: %w", err)
+	}
+	freqMHz := BandCenterMHz(band)
+	sfi := sw.SFI
+	if sfi <= 0 {
+		sfi = DefaultFallbackSFI
+	}
+	kp := math.Max(minKpIndex, math.Min(maxKpIndex, sw.KIndex))
+	dayFactor := solarDayFactor(lat, lon, now.UTC())
+
+	foF2 := (foF2BaseMHz + foF2SFICoeff*sfi) * (foF2NightFloor + foF2DayWeight*dayFactor) * math.Max(mufMinKpFactor, 1.0-mufKpPenaltyPerUnit*kp)
+	foF2 = math.Round(foF2*roundOneDecimal) / roundOneDecimal
+
+	groundKM := math.Max(groundWaveMinRadiusKM, groundWaveBaseRadiusKM*math.Sqrt(groundWaveRefFreqMHz/math.Max(1.8, freqMHz)))
+	groundKM = math.Round(groundKM)
+
+	nvis := freqMHz <= foF2
+	skipOuterKM := 0.0
+	if !nvis && foF2 > 0 {
+		ratio := freqMHz / foF2
+		skipOuterKM = 2.0 * f2VirtualHeightKM * math.Sqrt(math.Max(0, ratio*ratio-1.0))
+		skipOuterKM = math.Round(math.Min(skipZoneMaxRadiusKM, math.Max(groundKM, skipOuterKM)))
+	}
+
+	// Estimate representative 1-hop RF metrics at midpoint of the 1-hop ring.
+	sampleDist := (skipOuterKM + oneHopMaxRadiusKM) / 2.0
+	if powerW <= 0 {
+		powerW = defaultReferencePowerW
+	}
+	powerGainDB := powerLogFactorDB * math.Log10(powerW/defaultReferencePowerW)
+	muf, luf := computeMUFAndLUF(sfi, kp, dayFactor, sampleDist)
+	bp := evaluateBand(HFBandSpec{Name: band, CenterMHz: freqMHz}, muf, luf, sampleDist, 1.0, kp, powerGainDB, antennaGainDipoleDB, defaultBandwidthHz, sw.Stale)
+
+	return ConcentricPropagationZones{
+		TXGrid:            norm,
+		TXLat:             lat,
+		TXLon:             lon,
+		Band:              band,
+		FreqMHz:           freqMHz,
+		FoF2MHz:           foF2,
+		GroundWaveKM:      groundKM,
+		SkipZoneOuterKM:   skipOuterKM,
+		OneHopOuterKM:     oneHopMaxRadiusKM,
+		TwoHopOuterKM:     twoHopMaxRadiusKM,
+		NVISActive:        nvis,
+		EstOneHopFieldDBu: bp.FieldStrengthDBuVm,
+		EstOneHopSMeter:   bp.SMeter,
+		EstOneHopCNdB:     bp.CNdB,
+	}, nil
+}
+
+// HourlyCell holds reliability (%) and RF signal metrics for a single UTC hour on one HF band.
 type HourlyCell struct {
-	HourUTC        int     `json:"hour_utc"`
-	ReliabilityPct int     `json:"reliability_pct"`
-	SNR            float64 `json:"snr"`
-	Open           bool    `json:"open"`
-	Tier           string  `json:"tier"` // strong, good, marginal, weak, closed
+	HourUTC            int     `json:"hour_utc"`
+	ReliabilityPct     int     `json:"reliability_pct"`
+	SNR                float64 `json:"snr"`
+	CNdB               float64 `json:"cn_db"`
+	FieldStrengthDBuVm float64 `json:"field_strength_dbuvm"`
+	RxPowerDBm         float64 `json:"rx_power_dbm"`
+	SMeter             string  `json:"s_meter"`
+	Open               bool    `json:"open"`
+	Tier               string  `json:"tier"` // strong, good, marginal, weak, closed
 }
 
 // BandHourlyRow represents one HF band across all 24 UTC hours (VOACAP-style matrix row).
@@ -180,11 +340,15 @@ func Evaluate24hMatrix(req PredictionRequest, sw SpaceWeather, modelVersion stri
 			bp := res.Bands[len(res.Bands)-1-i]
 			rel := estimateReliabilityPct(bp)
 			rows[i].Cells[h] = HourlyCell{
-				HourUTC:        h,
-				ReliabilityPct: rel,
-				SNR:            bp.SNR,
-				Open:           bp.Open,
-				Tier:           classifyReliabilityTier(rel),
+				HourUTC:            h,
+				ReliabilityPct:     rel,
+				SNR:                bp.SNR,
+				CNdB:               bp.CNdB,
+				FieldStrengthDBuVm: bp.FieldStrengthDBuVm,
+				RxPowerDBm:         bp.RxPowerDBm,
+				SMeter:             bp.SMeter,
+				Open:               bp.Open,
+				Tier:               classifyReliabilityTier(rel),
 			}
 		}
 	}
@@ -268,10 +432,14 @@ func EvaluatePropagation(req PredictionRequest, sw SpaceWeather, modelVersion st
 	hops := math.Max(1.0, math.Ceil(distKM/singleHopMaxKM))
 	powerGainDB := powerLogFactorDB * math.Log10(powerW/defaultReferencePowerW)
 
+	bwHz := req.BandwidthHz
+	if bwHz <= 0 {
+		bwHz = defaultBandwidthHz
+	}
 	allBands := AllHFBands()
 	bands := make([]BandPrediction, 0, len(allBands))
 	for _, b := range allBands {
-		bands = append(bands, evaluateBand(b, muf, luf, distKM, hops, kp, powerGainDB, antGainDB, sw.Stale))
+		bands = append(bands, evaluateBand(b, muf, luf, distKM, hops, kp, powerGainDB, antGainDB, bwHz, sw.Stale))
 	}
 
 	return PredictionResult{
@@ -303,23 +471,24 @@ func computeMUFAndLUF(sfi, kp, dayFactor, distKM float64) (muf, luf float64) {
 	return muf, luf
 }
 
-func evaluateBand(b HFBandSpec, muf, luf, distKM, hops, kp, powerGainDB, antGainDB float64, stale bool) BandPrediction {
+func evaluateBand(b HFBandSpec, muf, luf, distKM, hops, kp, powerGainDB, antGainDB, bwHz float64, stale bool) BandPrediction {
 	f := b.CenterMHz
 	fot := fotMUFRatio * muf
 	open := f >= luf && f <= muf
 
-	var snr, conf float64
+	var baseSN float64
+	var conf float64
 	switch {
 	case f > muf:
-		snr = aboveMUFBaseSNR - (f-muf)*aboveMUFSlopePerMHz + powerGainDB + antGainDB - aboveMUFKpPenalty*kp
+		baseSN = aboveMUFBaseSNR - (f-muf)*aboveMUFSlopePerMHz + powerGainDB + antGainDB - aboveMUFKpPenalty*kp
 		conf = math.Max(aboveMUFMinConf, aboveMUFBaseConf-(f-muf)*aboveMUFConfSlope)
 	case f < luf:
-		snr = belowLUFBaseSNR - (luf-f)*belowLUFSlopePerMHz + powerGainDB + antGainDB - belowLUFKpPenalty*kp
+		baseSN = belowLUFBaseSNR - (luf-f)*belowLUFSlopePerMHz + powerGainDB + antGainDB - belowLUFKpPenalty*kp
 		conf = math.Max(belowLUFMinConf, belowLUFBaseConf-(luf-f)*belowLUFConfSlope)
 	default:
 		distPenalty := inWindowDistPenaltyPerKM * distKM
 		devPenalty := math.Abs(f-fot) * inWindowFOTDevSlope
-		snr = inWindowBaseSNR - distPenalty - devPenalty + powerGainDB + antGainDB - inWindowKpPenalty*kp
+		baseSN = inWindowBaseSNR - distPenalty - devPenalty + powerGainDB + antGainDB - inWindowKpPenalty*kp
 		conf = math.Max(inWindowMinConf, math.Min(inWindowMaxConf,
 			inWindowBaseConf-inWindowKpConfPenalty*kp-math.Abs(f-fot)/math.Max(inWindowFOTMinDenomMHz, muf)*inWindowFOTConfWeight))
 	}
@@ -327,17 +496,30 @@ func evaluateBand(b HFBandSpec, muf, luf, distKM, hops, kp, powerGainDB, antGain
 		conf = math.Max(staleWeatherMinConf, conf*staleWeatherConfFactor)
 	}
 
+	// Adjust S/N for receiver passband relative to 2400 Hz SSB reference; C/N reflects carrier-to-channel noise.
+	bwAdjustDB := powerLogFactorDB * math.Log10(cnToSNBandwidthRefHz/math.Max(1.0, bwHz))
+	snr := baseSN + bwAdjustDB
+	cnDB := baseSN + powerLogFactorDB*math.Log10(cnToSNBandwidthRefHz/cwBandwidthHz)*0.5
+	noiseFloorDBm := HFNoiseFloorDBm(f, bwHz)
+	rxPowerDBm := noiseFloorDBm + snr
+	fieldStrength := rxPowerDBm + fieldStrengthIsoConstDB + fieldStrengthFreqFactor*math.Log10(math.Max(1.0, f))
+
 	multipathMS := math.Round((multipathBaseMS+multipathPerHopMS*hops+multipathDistCoeff*distKM*(multipathRefFreqMHz/math.Max(multipathMinFreqMHz, f)))*roundTwoDecimals) / roundTwoDecimals
 
 	return BandPrediction{
-		Band:             b.Name,
-		FreqMHz:          f,
-		SNR:              math.Round(snr*roundOneDecimal) / roundOneDecimal,
-		Confidence:       math.Round(conf*roundTwoDecimals) / roundTwoDecimals,
-		MUF:              muf,
-		LUF:              luf,
-		MultipathDelayMS: multipathMS,
-		Open:             open && snr >= openPathMinSNRDB,
+		Band:               b.Name,
+		FreqMHz:            f,
+		SNR:                math.Round(snr*roundOneDecimal) / roundOneDecimal,
+		CNdB:               math.Round(cnDB*roundOneDecimal) / roundOneDecimal,
+		FieldStrengthDBuVm: math.Round(fieldStrength*roundOneDecimal) / roundOneDecimal,
+		RxPowerDBm:         math.Round(rxPowerDBm*roundOneDecimal) / roundOneDecimal,
+		NoiseFloorDBm:      noiseFloorDBm,
+		SMeter:             FormatSMeter(rxPowerDBm),
+		Confidence:         math.Round(conf*roundTwoDecimals) / roundTwoDecimals,
+		MUF:                muf,
+		LUF:                luf,
+		MultipathDelayMS:   multipathMS,
+		Open:               open && snr >= openPathMinSNRDB,
 	}
 }
 

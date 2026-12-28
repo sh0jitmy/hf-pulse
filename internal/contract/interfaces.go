@@ -87,7 +87,9 @@ type Repository interface {
 	UpsertObservations(ctx context.Context, obs []domain.Observation) (inserted int, err error)
 	QueryObservations(ctx context.Context, filter ObservationFilter) ([]domain.Observation, error)
 	SaveSpaceWeather(ctx context.Context, sw domain.SpaceWeather) error
+	SaveSpaceWeatherBatch(ctx context.Context, items []domain.SpaceWeather) (int, error)
 	LatestSpaceWeather(ctx context.Context) (*domain.SpaceWeather, error)
+	QuerySpaceWeatherHistory(ctx context.Context, since time.Time, limit int) ([]domain.SpaceWeather, error)
 	UpsertNode(ctx context.Context, node domain.Node) error
 	QueryNodes(ctx context.Context, filter NodeFilter) ([]domain.Node, error)
 	RecordSourceHealth(ctx context.Context, sourceID string, observedAt time.Time, healthy bool, errMsg string) error
@@ -112,4 +114,10 @@ type OutboxStore interface {
 	PeekPending(ctx context.Context, limit int) ([]OutboxItem, error)
 	MarkSent(ctx context.Context, ids []int64) error
 	MarkFailed(ctx context.Context, id int64, errMsg string) error
+}
+
+// TileStore reads locally stored XYZ map tiles (MBTiles or directory) for on-prem serving.
+type TileStore interface {
+	Enabled() bool
+	GetTile(ctx context.Context, z, x, y int) (data []byte, contentType string, found bool, err error)
 }

@@ -107,6 +107,7 @@ func NewUIServer(deps Dependencies) (*UIServer, error) {
 		"predict_panel.html",
 		"voacap_matrix.html",
 		"band_strip.html",
+		"solar_history.html",
 	}
 	partTmpls := make(map[string]*template.Template, len(partNames))
 	for _, name := range partNames {
@@ -146,6 +147,8 @@ func (s *UIServer) registerRoutes() {
 	s.mux.HandleFunc("GET /ui/components/predict", s.handlePredict)
 	s.mux.HandleFunc("GET /ui/components/voacap-matrix", s.handleVOACAPMatrix)
 	s.mux.HandleFunc("GET /ui/components/band-strip", s.handleBandStrip)
+	s.mux.HandleFunc("GET /ui/components/solar-history", s.handleSolarHistory)
+	s.mux.HandleFunc("POST /ui/actions/import-solar-csv", s.handleImportSolarCSV)
 }
 
 func (s *UIServer) handleIndex(w http.ResponseWriter, r *http.Request) {
@@ -382,13 +385,25 @@ func (s *UIServer) handleVOACAPMatrix(w http.ResponseWriter, r *http.Request) {
 	if antenna == "" {
 		antenna = defaultAntenna
 	}
+	metric := strings.ToLower(strings.TrimSpace(q.Get("metric")))
+	if metric == "" {
+		metric = "rel"
+	}
+	mode := strings.ToUpper(strings.TrimSpace(q.Get("mode")))
+	if mode == "" {
+		mode = "SSB"
+	}
 
 	hours := make([]int, hoursPerDay)
 	for i := 0; i < hoursPerDay; i++ {
 		hours[i] = i
 	}
 	data := map[string]any{
-		"Hours": hours,
+		"Hours":   hours,
+		"Metric":  metric,
+		"Mode":    mode,
+		"PowerW":  powerW,
+		"Antenna": antenna,
 	}
 
 	if s.deps.Predict == nil {
@@ -398,10 +413,11 @@ func (s *UIServer) handleVOACAPMatrix(w http.ResponseWriter, r *http.Request) {
 	}
 
 	mat, _, err := s.deps.Predict.Predict24h(r.Context(), domain.PredictionRequest{
-		TXGrid:  txGrid,
-		RXGrid:  rxGrid,
-		PowerW:  powerW,
-		Antenna: antenna,
+		TXGrid:      txGrid,
+		RXGrid:      rxGrid,
+		PowerW:      powerW,
+		Antenna:     antenna,
+		BandwidthHz: domain.BandwidthForMode(mode),
 	})
 	if err != nil {
 		data["ErrorMsg"] = err.Error()
@@ -468,6 +484,122 @@ func (s *UIServer) handleBandStrip(w http.ResponseWriter, r *http.Request) {
 		"Bands":  rows,
 		"Nodes":  nodes,
 	})
+}
+
+func (s *UIServer) handleSolarHistory(w http.ResponseWriter, r *http.Request) {
+	s.renderSolarHistoryView(w, r, "", "")
+}
+
+func (s *UIServer) handleImportSolarCSV(w http.ResponseWriter, r *http.Request) {
+	if err := r.ParseForm(); err != nil {
+		s.renderSolarHistoryView(w, r, "", "invalid form submission")
+		return
+	}
+	rawCSV := strings.TrimSpace(r.FormValue("csv_data"))
+	if rawCSV == "" {
+		s.renderSolarHistoryView(w, r, "", "CSV data is empty")
+		return
+	}
+	imported, err := s.deps.Predict.ImportSpaceWeatherCSV(r.Context(), strings.NewReader(rawCSV), "csv-import")
+	if err != nil {
+		s.renderSolarHistoryView(w, r, "", err.Error())
+		return
+	}
+	s.renderSolarHistoryView(w, r, fmt.Sprintf("Imported %d solar history records and updated forecast.", imported), "")
+}
+
+func (s *UIServer) renderSolarHistoryView(w http.ResponseWriter, r *http.Request, importMsg, errMsg string) {
+	days := 90
+	forecastDays := 30
+	var series domain.SolarSeriesResult
+	if s.deps.Predict != nil {
+		if res, _, err := s.deps.Predict.SolarHistoryAndForecast(r.Context(), days, forecastDays); err == nil {
+			series = res
+		}
+	}
+
+	histPoly, fcPoly, bandPoly, maxSSN := buildSolarSVGPolylines(series.History, series.Forecast)
+	var latestSSN, latestSFI float64
+	if len(series.Forecast) > 0 {
+		last := series.Forecast[len(series.Forecast)-1]
+		latestSSN = last.SSN
+		latestSFI = last.SFI
+	}
+
+	sampleCSV := "date,sfi,ssn,k_index\n2026-12-01,148,96,2\n2026-12-08,155,105,2\n2026-12-15,164,115,3\n2026-12-22,158,108,2\n2026-12-28,170,122,2"
+	s.renderPartial(w, "solar_history.html", map[string]any{
+		"ModelVersion":      series.ModelVersion,
+		"HistoryCount":      len(series.History),
+		"ForecastCount":     len(series.Forecast),
+		"HistoryPolyline":   histPoly,
+		"ForecastPolyline":  fcPoly,
+		"BandPolygon":       bandPoly,
+		"MaxSSN":            maxSSN,
+		"MidSSN":            maxSSN / 2.0,
+		"LatestForecastSSN": latestSSN,
+		"LatestForecastSFI": latestSFI,
+		"SampleCSV":         sampleCSV,
+		"ImportMsg":         importMsg,
+		"ErrorMsg":          errMsg,
+	})
+}
+
+func buildSolarSVGPolylines(history []domain.SpaceWeather, forecast []domain.SolarForecastPoint) (histPoly, fcPoly, bandPoly string, maxSSN float64) {
+	const (
+		chartLeft   = 44.0
+		chartRight  = 620.0
+		chartTop    = 18.0
+		chartBottom = 138.0
+		minScaleSSN = 100.0
+	)
+	totalPts := len(history) + len(forecast)
+	if totalPts == 0 {
+		return "", "", "", minScaleSSN
+	}
+
+	maxSSN = minScaleSSN
+	for _, h := range history {
+		if h.SSN > maxSSN {
+			maxSSN = h.SSN
+		}
+	}
+	for _, f := range forecast {
+		if f.SSNUpper > maxSSN {
+			maxSSN = f.SSNUpper
+		}
+	}
+
+	xFor := func(i int) float64 {
+		if totalPts <= 1 {
+			return chartLeft
+		}
+		return chartLeft + (chartRight-chartLeft)*float64(i)/float64(totalPts-1)
+	}
+	yFor := func(ssn float64) float64 {
+		if ssn < 0 {
+			ssn = 0
+		}
+		return chartBottom - (chartBottom-chartTop)*(ssn/maxSSN)
+	}
+
+	var hPts []string
+	for i, h := range history {
+		hPts = append(hPts, fmt.Sprintf("%.1f,%.1f", xFor(i), yFor(h.SSN)))
+	}
+	var fPts, upperPts, lowerPts []string
+	if len(history) > 0 && len(forecast) > 0 {
+		lastH := history[len(history)-1]
+		fPts = append(fPts, fmt.Sprintf("%.1f,%.1f", xFor(len(history)-1), yFor(lastH.SSN)))
+	}
+	for j, f := range forecast {
+		x := xFor(len(history) + j)
+		fPts = append(fPts, fmt.Sprintf("%.1f,%.1f", x, yFor(f.SSN)))
+		upperPts = append(upperPts, fmt.Sprintf("%.1f,%.1f", x, yFor(f.SSNUpper)))
+		lowerPts = append([]string{fmt.Sprintf("%.1f,%.1f", x, yFor(f.SSNLower))}, lowerPts...)
+	}
+
+	band := append(upperPts, lowerPts...)
+	return strings.Join(hPts, " "), strings.Join(fPts, " "), strings.Join(band, " "), maxSSN
 }
 
 func (s *UIServer) renderPartial(w http.ResponseWriter, name string, data any) {
