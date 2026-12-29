@@ -20,17 +20,19 @@ package domain
 type StationCategory string
 
 const (
-	StationCategoryBeacon StationCategory = "ibp_beacon"
-	StationCategoryTime   StationCategory = "time_signal"
+	StationCategoryBeacon    StationCategory = "ibp_beacon"
+	StationCategoryTime      StationCategory = "time_signal"
+	StationCategoryBroadcast StationCategory = "hf_broadcast"
 )
 
 // ReferenceStation describes a well-known fixed HF transmitting hub (NCDXF/IARU
-// International Beacon Project or Standard Time/Frequency station) used for
-// propagation verification alongside VOACAP-style predictions and WebSDR listening.
+// International Beacon Project, Standard Time/Frequency station, or HF Broadcast station)
+// used for propagation verification alongside VOACAP-style predictions and WebSDR listening.
 type ReferenceStation struct {
 	Callsign    string          `json:"callsign"`
 	Name        string          `json:"name"`
 	Country     string          `json:"country"`
+	Site        string          `json:"site,omitempty"`
 	Category    StationCategory `json:"category"`
 	Grid        string          `json:"grid"`
 	Lat         float64         `json:"lat"`
@@ -39,6 +41,11 @@ type ReferenceStation struct {
 	Mode        string          `json:"mode"`
 	PowerW      float64         `json:"power_w"`
 	SlotSeconds int             `json:"slot_seconds,omitempty"` // NCDXF 180s cycle offset (0..170)
+	ScheduleUTC string          `json:"schedule_utc,omitempty"`
+	Language    string          `json:"language,omitempty"`
+	TargetArea  string          `json:"target_area,omitempty"`
+	OnAir       bool            `json:"on_air"`
+	Source      string          `json:"source,omitempty"`
 	WebSDRURL   string          `json:"websdr_url,omitempty"`
 }
 
@@ -75,13 +82,100 @@ func ReferenceHFStations() []ReferenceStation {
 		{Callsign: "BPM", Name: "NTSC Pucheng", Country: "China", Category: StationCategoryTime, Grid: "OM44", FreqsKHz: []float64{2500, 5000, 10000, 15000}, Mode: "AM", PowerW: 10000},
 		{Callsign: "RWM", Name: "VNIIFTRI Moscow", Country: "Russia", Category: StationCategoryTime, Grid: "KO85", FreqsKHz: []float64{4996, 9996, 14996}, Mode: "CW", PowerW: 8000},
 		{Callsign: "JJY-HF", Name: "NICT Reference QTH (Fukushima)", Country: "Japan", Category: StationCategoryTime, Grid: "PM97", FreqsKHz: []float64{5000, 10000, 15000}, Mode: "AM", PowerW: 10000},
+
+		// Japan HF Shortwave Broadcast & Weather FAX Transmitters
+		{
+			Callsign:    "JOZ",
+			Name:        "Radio NIKKEI 1 (ラジオNIKKEI第1)",
+			Country:     "Japan",
+			Site:        "Nagara (Chiba)",
+			Category:    StationCategoryBroadcast,
+			Grid:        "PM95",
+			Lat:         35.431,
+			Lon:         140.228,
+			FreqsKHz:    []float64{3925, 6055, 9595},
+			Mode:        "AM",
+			PowerW:      50000,
+			ScheduleUTC: "2150-1500",
+			Language:    "Japanese",
+			TargetArea:  "Japan Domestic",
+		},
+		{
+			Callsign:    "JOZ4",
+			Name:        "Radio NIKKEI 2 (ラジオNIKKEI第2)",
+			Country:     "Japan",
+			Site:        "Nagara (Chiba)",
+			Category:    StationCategoryBroadcast,
+			Grid:        "PM95",
+			Lat:         35.431,
+			Lon:         140.228,
+			FreqsKHz:    []float64{3945, 6115, 9760},
+			Mode:        "AM",
+			PowerW:      50000,
+			ScheduleUTC: "2300-1400",
+			Language:    "Japanese",
+			TargetArea:  "Japan Domestic",
+		},
+		{
+			Callsign:    "NHK-RJ",
+			Name:        "NHK World-Japan (Radio Japan)",
+			Country:     "Japan",
+			Site:        "KDDI Yamata (Ibaraki)",
+			Category:    StationCategoryBroadcast,
+			Grid:        "PM96",
+			Lat:         36.171,
+			Lon:         139.821,
+			FreqsKHz:    []float64{6190, 9625, 11815, 15195, 17810},
+			Mode:        "AM",
+			PowerW:      300000,
+			ScheduleUTC: "0000-2400",
+			Language:    "Japanese/Multilingual",
+			TargetArea:  "Asia / Pacific / Global",
+		},
+		{
+			Callsign:    "JSR",
+			Name:        "Shiokaze (しおかぜ)",
+			Country:     "Japan",
+			Site:        "KDDI Yamata (Ibaraki)",
+			Category:    StationCategoryBroadcast,
+			Grid:        "PM96",
+			Lat:         36.171,
+			Lon:         139.821,
+			FreqsKHz:    []float64{5910, 5985, 6165},
+			Mode:        "AM",
+			PowerW:      100000,
+			ScheduleUTC: "1300-1700",
+			Language:    "Japanese/Korean",
+			TargetArea:  "East Asia",
+		},
+		{
+			Callsign:    "JMH",
+			Name:        "JMA Weather FAX (気象庁 気象無線模写通報)",
+			Country:     "Japan",
+			Site:        "Kagoshima (JMA)",
+			Category:    StationCategoryBroadcast,
+			Grid:        "PM51",
+			Lat:         31.430,
+			Lon:         130.530,
+			FreqsKHz:    []float64{3622.5, 7795, 13988.5},
+			Mode:        "USB",
+			PowerW:      5000,
+			ScheduleUTC: "0000-2400",
+			Language:    "FAX",
+			TargetArea:  "NW Pacific / Japan",
+		},
 	}
 
 	out := make([]ReferenceStation, 0, len(raw))
 	for _, st := range raw {
-		if lat, lon, err := GridToLatLon(st.Grid); err == nil {
-			st.Lat = lat
-			st.Lon = lon
+		if st.Lat == 0 && st.Lon == 0 {
+			if lat, lon, err := GridToLatLon(st.Grid); err == nil {
+				st.Lat = lat
+				st.Lon = lon
+			}
+		}
+		if st.Source == "" {
+			st.Source = "builtin"
 		}
 		out = append(out, st)
 	}

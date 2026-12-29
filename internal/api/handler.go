@@ -27,6 +27,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/prometheus/client_golang/prometheus/promhttp"
@@ -62,8 +63,10 @@ type Dependencies struct {
 
 // Server wraps the HTTP handler mux and dependencies.
 type Server struct {
-	deps Dependencies
-	mux  *http.ServeMux
+	deps             Dependencies
+	mux              *http.ServeMux
+	stationsMu       sync.RWMutex
+	importedStations []domain.ReferenceStation
 }
 
 // NewServer constructs an HTTP API + Radar UI server.
@@ -100,6 +103,7 @@ func (s *Server) registerRoutes() {
 	s.mux.HandleFunc("GET /v1/map/paths", s.handleMapPaths)
 	s.mux.HandleFunc("GET /v1/map/nodes", s.handleMapNodes)
 	s.mux.HandleFunc("GET /v1/stations", s.handleStations)
+	s.mux.HandleFunc("POST /v1/stations/import", s.handleStationsImport)
 	s.mux.HandleFunc("GET /v1/predict", s.handlePredict)
 	s.mux.HandleFunc("GET /v1/predict/zones", s.handlePredictZones)
 	s.mux.HandleFunc("GET /v1/status", s.handleStatus)
@@ -205,10 +209,43 @@ func (s *Server) handleMapNodes(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleStations(w http.ResponseWriter, r *http.Request) {
 	cat := strings.TrimSpace(r.URL.Query().Get("category"))
-	all := domain.ReferenceHFStations()
-	out := make([]domain.ReferenceStation, 0, len(all))
-	for _, st := range all {
+	country := strings.TrimSpace(r.URL.Query().Get("country"))
+	onAirOnly := strings.EqualFold(strings.TrimSpace(r.URL.Query().Get("on_air_only")), "true")
+	now := time.Now().UTC()
+
+	builtin := domain.ReferenceHFStations()
+	s.stationsMu.RLock()
+	imported := make([]domain.ReferenceStation, len(s.importedStations))
+	copy(imported, s.importedStations)
+	s.stationsMu.RUnlock()
+
+	merged := make([]domain.ReferenceStation, 0, len(builtin)+len(imported))
+	seen := make(map[string]int, len(builtin)+len(imported))
+	for _, st := range builtin {
+		key := strings.ToUpper(st.Callsign) + "|" + strings.ToUpper(st.Grid)
+		seen[key] = len(merged)
+		merged = append(merged, st)
+	}
+	for _, st := range imported {
+		key := strings.ToUpper(st.Callsign) + "|" + strings.ToUpper(st.Grid)
+		if idx, ok := seen[key]; ok {
+			merged[idx] = st
+		} else {
+			seen[key] = len(merged)
+			merged = append(merged, st)
+		}
+	}
+
+	out := make([]domain.ReferenceStation, 0, len(merged))
+	for _, st := range merged {
 		if cat != "" && string(st.Category) != cat {
+			continue
+		}
+		if country != "" && !strings.Contains(strings.ToLower(st.Country), strings.ToLower(country)) {
+			continue
+		}
+		st.OnAir = domain.IsScheduleOnAir(st.ScheduleUTC, now)
+		if onAirOnly && !st.OnAir {
 			continue
 		}
 		if s.deps.WebSDR != nil && len(st.FreqsKHz) > 0 {
@@ -217,9 +254,33 @@ func (s *Server) handleStations(w http.ResponseWriter, r *http.Request) {
 		out = append(out, st)
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
-		"generated_at": time.Now().UTC(),
+		"generated_at": now,
 		"count":        len(out),
 		"stations":     out,
+	})
+}
+
+func (s *Server) handleStationsImport(w http.ResponseWriter, r *http.Request) {
+	r.Body = http.MaxBytesReader(w, r.Body, 4<<20) // 4 MiB schedule CSV cap
+	jpParam := strings.TrimSpace(r.URL.Query().Get("japan_only"))
+	japanOnly := jpParam == "" || strings.EqualFold(jpParam, "true") || jpParam == "1"
+
+	parsed, err := domain.ParseBroadcastScheduleCSV(r.Body, domain.BroadcastImportOptions{
+		JapanOnly: japanOnly,
+	})
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		return
+	}
+
+	s.stationsMu.Lock()
+	s.importedStations = parsed
+	s.stationsMu.Unlock()
+
+	writeJSON(w, http.StatusOK, map[string]any{
+		"imported":   len(parsed),
+		"japan_only": japanOnly,
+		"stations":   parsed,
 	})
 }
 
