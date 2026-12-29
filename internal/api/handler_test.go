@@ -215,6 +215,37 @@ func TestAPIEndpointsAndAcceptanceCriteria(t *testing.T) {
 	assert.Equal(t, http.StatusOK, res.StatusCode)
 	_ = res.Body.Close()
 
+	// 8. Verify /v1/space-weather/history returns multi-year Solar Cycle baseline + forecast.
+	res, err = client.Get(ts.URL + "/v1/space-weather/history?days=4015&forecast_days=90")
+	require.NoError(t, err)
+	assert.Equal(t, http.StatusOK, res.StatusCode)
+	var solarSeries domain.SolarSeriesResult
+	require.NoError(t, json.NewDecoder(res.Body).Decode(&solarSeries))
+	_ = res.Body.Close()
+	assert.GreaterOrEqual(t, len(solarSeries.History), 40)
+	assert.Len(t, solarSeries.Forecast, 90)
+
+	// 9. Verify /v1/stations returns 24 curated HF beacons & time stations with WebSDR reference links.
+	res, err = client.Get(ts.URL + "/v1/stations")
+	require.NoError(t, err)
+	assert.Equal(t, http.StatusOK, res.StatusCode)
+	var stResp struct {
+		Count    int                       `json:"count"`
+		Stations []domain.ReferenceStation `json:"stations"`
+	}
+	require.NoError(t, json.NewDecoder(res.Body).Decode(&stResp))
+	_ = res.Body.Close()
+	assert.Equal(t, 24, stResp.Count)
+	require.Len(t, stResp.Stations, 24)
+	assert.Contains(t, stResp.Stations[0].WebSDRURL, "websdr")
+
+	res, err = client.Get(ts.URL + "/v1/stations?category=ibp_beacon")
+	require.NoError(t, err)
+	assert.Equal(t, http.StatusOK, res.StatusCode)
+	require.NoError(t, json.NewDecoder(res.Body).Decode(&stResp))
+	_ = res.Body.Close()
+	assert.Equal(t, 18, stResp.Count)
+
 	res, err = client.Get(ts.URL + "/metrics")
 	require.NoError(t, err)
 	assert.Equal(t, http.StatusOK, res.StatusCode)

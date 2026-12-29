@@ -252,6 +252,18 @@ def verify_frontend():
     check("OpenAPI 3.1 Specification", "HTTP GET", "GET /v1/openapi.yaml",
           "Valid OpenAPI 3.1 YAML served", check_openapi)
 
+    def check_stations_and_solar_cycle():
+        st = json.loads(http_get(f"{WEB_URL}/v1/stations"))
+        assert st.get("count") == 24
+        calls = {s["callsign"] for s in st.get("stations", [])}
+        assert "JA2IGY" in calls and "WWV" in calls
+        sh = http_get(f"{WEB_URL}/ui/components/solar-history?days=4015&forecast_days=90")
+        assert "11y Cycle" in sh and "Peak" in sh and "holt-bartels27-v1" in sh
+        return "24 HF beacons/time stations (JA2IGY, WWV, ...) & 11y Solar Cycle SSN chart rendered"
+
+    check("HF Beacons & 11y Solar Cycle History", "HTTP GET + HTMX", "GET /v1/stations, /ui/components/solar-history",
+          "24 worldwide HF beacon/time stations and multi-year Solar Cycle 24-25 SSN history", check_stations_and_solar_cycle)
+
     return results
 
 

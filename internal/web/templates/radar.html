@@ -78,6 +78,7 @@
     <aside class="layers-overlay" aria-label="Map Layers">
       <div class="layers-title">Layers</div>
       <label><input type="checkbox" id="layerZones" checked /> HF Concentric Zones</label>
+      <label><input type="checkbox" id="layerBeacons" checked /> HF Beacons &amp; Time Stns</label>
       <label><input type="checkbox" id="layerLinks" checked /> Observed Links (↔)</label>
       <label><input type="checkbox" id="layerHalos" checked /> Reception Density</label>
       <label><input type="checkbox" id="layerTerminator" checked /> Solar Greyline</label>
@@ -138,10 +139,10 @@
 
     <div class="dock-panel" id="dockSolar">
       <div id="dockSolarBody"
-           hx-get="/ui/components/solar-history?days=90&forecast_days=30"
+           hx-get="/ui/components/solar-history?days=4015&forecast_days=90"
            hx-trigger="load"
            hx-swap="innerHTML">
-        <p class="muted-note">Loading SSN/SFI history and time-series forecast...</p>
+        <p class="muted-note">Loading 11-year Solar Cycle SSN/SFI history and forecast...</p>
       </div>
     </div>
   </section>

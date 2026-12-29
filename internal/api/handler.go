@@ -99,6 +99,7 @@ func (s *Server) registerRoutes() {
 	s.mux.HandleFunc("GET /v1/openapi.yaml", s.handleOpenAPI)
 	s.mux.HandleFunc("GET /v1/map/paths", s.handleMapPaths)
 	s.mux.HandleFunc("GET /v1/map/nodes", s.handleMapNodes)
+	s.mux.HandleFunc("GET /v1/stations", s.handleStations)
 	s.mux.HandleFunc("GET /v1/predict", s.handlePredict)
 	s.mux.HandleFunc("GET /v1/predict/zones", s.handlePredictZones)
 	s.mux.HandleFunc("GET /v1/status", s.handleStatus)
@@ -200,6 +201,26 @@ func (s *Server) handleMapNodes(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, resp)
+}
+
+func (s *Server) handleStations(w http.ResponseWriter, r *http.Request) {
+	cat := strings.TrimSpace(r.URL.Query().Get("category"))
+	all := domain.ReferenceHFStations()
+	out := make([]domain.ReferenceStation, 0, len(all))
+	for _, st := range all {
+		if cat != "" && string(st.Category) != cat {
+			continue
+		}
+		if s.deps.WebSDR != nil && len(st.FreqsKHz) > 0 {
+			st.WebSDRURL = s.deps.WebSDR.ReferenceURL(st.FreqsKHz[0], st.Mode)
+		}
+		out = append(out, st)
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"generated_at": time.Now().UTC(),
+		"count":        len(out),
+		"stations":     out,
+	})
 }
 
 func (s *Server) handlePredict(w http.ResponseWriter, r *http.Request) {

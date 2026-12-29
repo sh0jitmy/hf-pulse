@@ -95,3 +95,45 @@ func TestParseSpaceWeatherCSVAndForecast(t *testing.T) {
 	assert.Empty(t, emptySeries.History)
 	assert.Len(t, emptySeries.Forecast, 10)
 }
+
+func TestBaselineSolarHistoryAndReferenceHFStations(t *testing.T) {
+	t.Parallel()
+
+	all := domain.BaselineSolarHistory(time.Time{})
+	assert.GreaterOrEqual(t, len(all), 50, "expected >=50 Solar Cycle 24-25 baseline records")
+	assert.Equal(t, 2014, all[0].ObservedAt.Year())
+	for _, pt := range all {
+		assert.Equal(t, "noaa-silso-baseline", pt.SourceID)
+		assert.GreaterOrEqual(t, pt.SSN, 0.0)
+		assert.Greater(t, pt.SFI, 60.0)
+	}
+
+	recent := domain.BaselineSolarHistory(time.Date(2024, 1, 1, 0, 0, 0, 0, time.UTC))
+	assert.NotEmpty(t, recent)
+	assert.Less(t, len(recent), len(all))
+	for _, pt := range recent {
+		assert.False(t, pt.ObservedAt.Before(time.Date(2024, 1, 1, 0, 0, 0, 0, time.UTC)))
+	}
+
+	stations := domain.ReferenceHFStations()
+	require.Len(t, stations, 24)
+	ibpCount := 0
+	timeCount := 0
+	for _, st := range stations {
+		assert.NotEmpty(t, st.Callsign)
+		assert.NotEmpty(t, st.Grid)
+		assert.NotEmpty(t, st.FreqsKHz)
+		assert.GreaterOrEqual(t, st.Lat, -90.0)
+		assert.LessOrEqual(t, st.Lat, 90.0)
+		assert.GreaterOrEqual(t, st.Lon, -180.0)
+		assert.LessOrEqual(t, st.Lon, 180.0)
+		switch st.Category {
+		case domain.StationCategoryBeacon:
+			ibpCount++
+		case domain.StationCategoryTime:
+			timeCount++
+		}
+	}
+	assert.Equal(t, 18, ibpCount)
+	assert.Equal(t, 6, timeCount)
+}

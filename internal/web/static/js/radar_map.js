@@ -54,6 +54,7 @@
   const terminatorLayer = L.layerGroup().addTo(map);
   const gridLayer = L.layerGroup().addTo(map);
   const zoneLayer = L.layerGroup().addTo(map);
+  const beaconLayer = L.layerGroup().addTo(map);
   const haloLayer = L.layerGroup().addTo(map);
   const linkLayer = L.layerGroup().addTo(map);
   const localLayer = L.layerGroup().addTo(map);
@@ -301,6 +302,57 @@
     }
   }
 
+  // Global HF Reference Transmitting Hubs (18 NCDXF/IARU Beacons + 6 Standard Time Stations)
+  async function loadReferenceStations() {
+    beaconLayer.clearLayers();
+    if (!isChecked('layerBeacons')) return;
+    try {
+      const res = await fetch('/v1/stations');
+      if (!res.ok) return;
+      const data = await res.json();
+      const stations = data.stations || [];
+
+      for (const st of stations) {
+        const isTime = st.category === 'time_signal';
+        const color = isTime ? '#38bdf8' : '#fbbf24';
+        const freqsMHz = (st.freqs_khz || []).map((f) => (f / 1000).toFixed(3)).join(', ');
+        const popupHTML = `
+          <div style="font-size:12px;line-height:1.45;min-width:190px;">
+            <strong>${st.callsign}</strong> — ${st.name}<br/>
+            <span>${st.country} · Grid <code>${st.grid}</code> · ${st.power_w}W ${st.mode}</span><br/>
+            <span style="color:#64748b;">Freq (MHz): ${freqsMHz}</span><br/>
+            <div style="margin-top:6px;display:flex;gap:6px;flex-wrap:wrap;">
+              <button type="button" onclick="window.hfPulseSetDX('${st.grid}')" style="background:#0ea5e9;color:#04101d;border:none;border-radius:4px;padding:3px 7px;font-weight:700;cursor:pointer;">Set as DX Target</button>
+              ${st.websdr_url ? `<a href="${st.websdr_url}" target="_blank" rel="noopener noreferrer" style="padding:3px 4px;">WebSDR ↗</a>` : ''}
+            </div>
+          </div>`;
+
+        for (const lonShift of [0, 360]) {
+          L.circleMarker([st.lat, st.lon + lonShift], {
+            radius: isTime ? 5.5 : 4.5,
+            color: '#050c17',
+            weight: 1.2,
+            fillColor: color,
+            fillOpacity: 0.92
+          })
+            .bindTooltip(`${st.callsign} (${st.grid}) · ${st.country}`)
+            .bindPopup(popupHTML)
+            .addTo(beaconLayer);
+        }
+      }
+    } catch (_err) {
+      // Ignore transient errors
+    }
+  }
+
+  window.hfPulseSetDX = function (grid) {
+    if (!grid || grid.length < 4) return;
+    state.rxGrid = grid.toUpperCase().slice(0, 6);
+    renderQTHDXPins();
+    triggerVOACAPRefresh();
+    map.closePopup();
+  };
+
   function renderQTHDXPins() {
     qthDxLayer.clearLayers();
     const txLL = gridToLatLon(state.txGrid) || [35.5, 139.0];
@@ -545,6 +597,8 @@
   });
   const zoneToggle = document.getElementById('layerZones');
   if (zoneToggle) zoneToggle.addEventListener('change', refreshConcentricZones);
+  const beaconToggle = document.getElementById('layerBeacons');
+  if (beaconToggle) beaconToggle.addEventListener('change', loadReferenceStations);
   const termToggle = document.getElementById('layerTerminator');
   if (termToggle) termToggle.addEventListener('change', renderTerminator);
   const gridToggle = document.getElementById('layerGrid');
@@ -596,6 +650,7 @@
   renderMaidenheadGrid();
   renderQTHDXPins();
   refreshConcentricZones();
+  loadReferenceStations();
   refreshMapData();
   if (!isSnapshot) {
     setInterval(refreshMapData, 30000);

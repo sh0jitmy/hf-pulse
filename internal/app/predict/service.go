@@ -162,25 +162,40 @@ func (s *Service) ConcentricZones(ctx context.Context, txGrid, band string, powe
 	return zones, meta, nil
 }
 
-// SolarHistoryAndForecast returns historical SSN/SFI observations (facts) and time-series forecast (model).
+// SolarHistoryAndForecast returns historical SSN/SFI observations (facts, merged with
+// the bundled Solar Cycle 24-25 baseline when DB history is sparse) and time-series forecast (model).
 func (s *Service) SolarHistoryAndForecast(ctx context.Context, historyDays, forecastDays int) (domain.SolarSeriesResult, domain.ResponseMeta, error) {
 	now := time.Now().UTC()
-	if historyDays <= 0 {
-		historyDays = 90
+	var since time.Time
+	if historyDays > 0 {
+		since = now.AddDate(0, 0, -historyDays)
 	}
 	meta := BuildResponseMeta(ctx, s.repo, s.staleAfter, now)
 
-	var history []domain.SpaceWeather
+	// Start with bundled Public Domain NOAA/SILSO Solar Cycle 24-25 baseline so multi-year
+	// history is always available offline/on-prem, then overlay DB/CSV/live observations.
+	baseline := domain.BaselineSolarHistory(since)
+	byDate := make(map[string]domain.SpaceWeather, len(baseline))
+	for _, b := range baseline {
+		byDate[b.ObservedAt.UTC().Format("2006-01-02")] = b
+	}
+
 	if s.repo != nil {
-		since := now.AddDate(0, 0, -historyDays)
-		rows, err := s.repo.QuerySpaceWeatherHistory(ctx, since, 1000)
+		rows, err := s.repo.QuerySpaceWeatherHistory(ctx, since, 5000)
 		if err != nil {
 			meta.Degraded = true
 		} else {
-			history = rows
+			for _, r := range rows {
+				byDate[r.ObservedAt.UTC().Format("2006-01-02")] = r
+			}
 		}
 	}
-	res := domain.ForecastSolarSeries(history, forecastDays)
+
+	merged := make([]domain.SpaceWeather, 0, len(byDate))
+	for _, v := range byDate {
+		merged = append(merged, v)
+	}
+	res := domain.ForecastSolarSeries(merged, forecastDays)
 	return res, meta, nil
 }
 
