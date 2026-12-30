@@ -215,6 +215,56 @@ func TestAPIEndpointsAndAcceptanceCriteria(t *testing.T) {
 	assert.Equal(t, http.StatusOK, res.StatusCode)
 	_ = res.Body.Close()
 
+	// 8. Verify /v1/space-weather/history returns multi-year Solar Cycle baseline + forecast.
+	res, err = client.Get(ts.URL + "/v1/space-weather/history?days=4015&forecast_days=90")
+	require.NoError(t, err)
+	assert.Equal(t, http.StatusOK, res.StatusCode)
+	var solarSeries domain.SolarSeriesResult
+	require.NoError(t, json.NewDecoder(res.Body).Decode(&solarSeries))
+	_ = res.Body.Close()
+	assert.GreaterOrEqual(t, len(solarSeries.History), 40)
+	assert.Len(t, solarSeries.Forecast, 90)
+
+	// 9. Verify /v1/stations returns 29 curated HF beacons, time stations & JP HF broadcasts.
+	res, err = client.Get(ts.URL + "/v1/stations")
+	require.NoError(t, err)
+	assert.Equal(t, http.StatusOK, res.StatusCode)
+	var stResp struct {
+		Count    int                       `json:"count"`
+		Stations []domain.ReferenceStation `json:"stations"`
+	}
+	require.NoError(t, json.NewDecoder(res.Body).Decode(&stResp))
+	_ = res.Body.Close()
+	assert.Equal(t, 29, stResp.Count)
+	require.Len(t, stResp.Stations, 29)
+	assert.Contains(t, stResp.Stations[0].WebSDRURL, "websdr")
+
+	res, err = client.Get(ts.URL + "/v1/stations?category=hf_broadcast&country=Japan")
+	require.NoError(t, err)
+	assert.Equal(t, http.StatusOK, res.StatusCode)
+	require.NoError(t, json.NewDecoder(res.Body).Decode(&stResp))
+	_ = res.Body.Close()
+	assert.Equal(t, 5, stResp.Count)
+
+	// 10. Verify POST /v1/stations/import parses EiBi schedule CSV and merges JP stations.
+	eibiBody := "kHz;Time(UTC);Days;ITU;Station;Lng;Target;Remarks;P;Start;Stop\n6055;2150-1500;;J;Radio Nikkei EiBi;J;J;nag;1;;\n"
+	res, err = client.Post(ts.URL+"/v1/stations/import?japan_only=true", "text/csv", bytes.NewBufferString(eibiBody))
+	require.NoError(t, err)
+	assert.Equal(t, http.StatusOK, res.StatusCode)
+	var impResp struct {
+		Imported int `json:"imported"`
+	}
+	require.NoError(t, json.NewDecoder(res.Body).Decode(&impResp))
+	_ = res.Body.Close()
+	assert.Equal(t, 1, impResp.Imported)
+
+	res, err = client.Get(ts.URL + "/v1/stations?category=hf_broadcast&country=Japan")
+	require.NoError(t, err)
+	assert.Equal(t, http.StatusOK, res.StatusCode)
+	require.NoError(t, json.NewDecoder(res.Body).Decode(&stResp))
+	_ = res.Body.Close()
+	assert.Equal(t, 6, stResp.Count)
+
 	res, err = client.Get(ts.URL + "/metrics")
 	require.NoError(t, err)
 	assert.Equal(t, http.StatusOK, res.StatusCode)

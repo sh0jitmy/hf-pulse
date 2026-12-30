@@ -509,8 +509,19 @@ func (s *UIServer) handleImportSolarCSV(w http.ResponseWriter, r *http.Request) 
 }
 
 func (s *UIServer) renderSolarHistoryView(w http.ResponseWriter, r *http.Request, importMsg, errMsg string) {
-	days := 90
-	forecastDays := 30
+	days := 4015 // Default 11-year Solar Cycle view
+	if raw := strings.TrimSpace(r.URL.Query().Get("days")); raw != "" {
+		if v, err := strconv.Atoi(raw); err == nil && v >= 0 {
+			days = v
+		}
+	}
+	forecastDays := 90
+	if raw := strings.TrimSpace(r.URL.Query().Get("forecast_days")); raw != "" {
+		if v, err := strconv.Atoi(raw); err == nil && v > 0 {
+			forecastDays = v
+		}
+	}
+
 	var series domain.SolarSeriesResult
 	if s.deps.Predict != nil {
 		if res, _, err := s.deps.Predict.SolarHistoryAndForecast(r.Context(), days, forecastDays); err == nil {
@@ -519,15 +530,35 @@ func (s *UIServer) renderSolarHistoryView(w http.ResponseWriter, r *http.Request
 	}
 
 	histPoly, fcPoly, bandPoly, maxSSN := buildSolarSVGPolylines(series.History, series.Forecast)
-	var latestSSN, latestSFI float64
+	var latestSSN, latestSFI, minSSN, peakSSN, avgSSN float64
+	var startDate, endDate, fcEndDate string
+	if len(series.History) > 0 {
+		minSSN = series.History[0].SSN
+		peakSSN = series.History[0].SSN
+		sumSSN := 0.0
+		for _, h := range series.History {
+			if h.SSN < minSSN {
+				minSSN = h.SSN
+			}
+			if h.SSN > peakSSN {
+				peakSSN = h.SSN
+			}
+			sumSSN += h.SSN
+		}
+		avgSSN = sumSSN / float64(len(series.History))
+		startDate = series.History[0].ObservedAt.UTC().Format("2006-01")
+		endDate = series.History[len(series.History)-1].ObservedAt.UTC().Format("2006-01")
+	}
 	if len(series.Forecast) > 0 {
 		last := series.Forecast[len(series.Forecast)-1]
 		latestSSN = last.SSN
 		latestSFI = last.SFI
+		fcEndDate = last.Date.UTC().Format("2006-01")
 	}
 
 	sampleCSV := "date,sfi,ssn,k_index\n2026-12-01,148,96,2\n2026-12-08,155,105,2\n2026-12-15,164,115,3\n2026-12-22,158,108,2\n2026-12-28,170,122,2"
 	s.renderPartial(w, "solar_history.html", map[string]any{
+		"Days":              days,
 		"ModelVersion":      series.ModelVersion,
 		"HistoryCount":      len(series.History),
 		"ForecastCount":     len(series.Forecast),
@@ -536,6 +567,12 @@ func (s *UIServer) renderSolarHistoryView(w http.ResponseWriter, r *http.Request
 		"BandPolygon":       bandPoly,
 		"MaxSSN":            maxSSN,
 		"MidSSN":            maxSSN / 2.0,
+		"MinSSN":            minSSN,
+		"AvgSSN":            avgSSN,
+		"PeakSSN":           peakSSN,
+		"StartDate":         startDate,
+		"EndDate":           endDate,
+		"ForecastEndDate":   fcEndDate,
 		"LatestForecastSSN": latestSSN,
 		"LatestForecastSFI": latestSFI,
 		"SampleCSV":         sampleCSV,

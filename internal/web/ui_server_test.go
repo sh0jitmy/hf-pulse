@@ -173,9 +173,9 @@ func TestHTMXRadarPagesAndPartials(t *testing.T) {
 			contains: []string{"Live HF Band Activity", "20m", "sdr-tokyo-01", "ONLINE"},
 		},
 		{
-			name:     "HTMX Solar History & SSN Forecast Partial",
-			path:     "/ui/components/solar-history?days=90&forecast_days=30",
-			contains: []string{"Sunspot Number (SSN)", "holt-bartels27-v1", "Import CSV"},
+			name:     "HTMX Solar History & SSN Forecast Partial (11y Cycle)",
+			path:     "/ui/components/solar-history?days=4015&forecast_days=90",
+			contains: []string{"Sunspot Number (SSN)", "holt-bartels27-v1", "Import CSV", "11y Cycle", "Min", "Avg", "Peak"},
 		},
 	}
 

@@ -54,6 +54,7 @@
   const terminatorLayer = L.layerGroup().addTo(map);
   const gridLayer = L.layerGroup().addTo(map);
   const zoneLayer = L.layerGroup().addTo(map);
+  const beaconLayer = L.layerGroup().addTo(map);
   const haloLayer = L.layerGroup().addTo(map);
   const linkLayer = L.layerGroup().addTo(map);
   const localLayer = L.layerGroup().addTo(map);
@@ -301,6 +302,104 @@
     }
   }
 
+  // Global HF Reference Transmitting Hubs (NCDXF/IARU Beacons, Time Stations, JP HF Broadcasts)
+  async function loadReferenceStations() {
+    beaconLayer.clearLayers();
+    if (!isChecked('layerBeacons')) return;
+    try {
+      const res = await fetch('/v1/stations');
+      if (!res.ok) return;
+      const data = await res.json();
+      const stations = data.stations || [];
+
+      for (const st of stations) {
+        const isBroadcast = st.category === 'hf_broadcast';
+        const isTime = st.category === 'time_signal';
+        const color = isBroadcast ? '#f472b6' : (isTime ? '#38bdf8' : '#fbbf24');
+        const radius = isBroadcast ? 6.5 : (isTime ? 5.5 : 4.5);
+        const freqsMHz = (st.freqs_khz || []).map((f) => (f / 1000).toFixed(3)).join(', ');
+        const powerLabel = st.power_w >= 1000 ? `${(st.power_w / 1000).toFixed(0)}kW` : `${st.power_w}W`;
+        const onAirBadge = isBroadcast
+          ? (st.on_air
+              ? '<span style="background:#10b981;color:#04101d;padding:1px 5px;border-radius:3px;font-weight:700;font-size:10px;margin-left:4px;">ON AIR</span>'
+              : '<span style="background:#64748b;color:#fff;padding:1px 5px;border-radius:3px;font-weight:700;font-size:10px;margin-left:4px;">OFF AIR</span>')
+          : '';
+        const extraMeta = isBroadcast
+          ? `<span style="color:#94a3b8;">${st.site ? st.site + ' · ' : ''}UTC ${st.schedule_utc || '0000-2400'}${st.target_area ? ' · ' + st.target_area : ''}</span><br/>`
+          : '';
+
+        const popupHTML = `
+          <div style="font-size:12px;line-height:1.45;min-width:210px;">
+            <strong>${st.callsign}</strong> — ${st.name}${onAirBadge}<br/>
+            <span>${st.country} · Grid <code>${st.grid}</code> · ${powerLabel} ${st.mode}</span><br/>
+            ${extraMeta}
+            <span style="color:#64748b;">Freq (MHz): ${freqsMHz}</span><br/>
+            <div style="margin-top:6px;display:flex;gap:6px;flex-wrap:wrap;">
+              ${isBroadcast ? `<button type="button" onclick="window.hfPulseSetTX('${st.grid}', ${Math.min(1500, st.power_w)})" style="background:#f472b6;color:#04101d;border:none;border-radius:4px;padding:3px 7px;font-weight:700;cursor:pointer;">Set as TX (QTH)</button>` : ''}
+              <button type="button" onclick="window.hfPulseSetDX('${st.grid}')" style="background:#0ea5e9;color:#04101d;border:none;border-radius:4px;padding:3px 7px;font-weight:700;cursor:pointer;">Set as DX Target</button>
+              ${st.websdr_url ? `<a href="${st.websdr_url}" target="_blank" rel="noopener noreferrer" style="padding:3px 4px;">WebSDR ↗</a>` : ''}
+            </div>
+          </div>`;
+
+        for (const lonShift of [0, 360]) {
+          L.circleMarker([st.lat, st.lon + lonShift], {
+            radius: radius,
+            color: isBroadcast && st.on_air ? '#ffffff' : '#050c17',
+            weight: isBroadcast ? 1.6 : 1.2,
+            fillColor: color,
+            fillOpacity: 0.94
+          })
+            .bindTooltip(`${st.callsign} — ${st.name} (${st.grid} · ${powerLabel}${isBroadcast && st.on_air ? ' · ON AIR' : ''})`)
+            .bindPopup(popupHTML)
+            .addTo(beaconLayer);
+        }
+      }
+    } catch (_err) {
+      // Ignore transient errors
+    }
+  }
+
+  window.hfPulseSetTX = function (grid, powerW) {
+    if (!grid || grid.length < 4) return;
+    state.txGrid = grid.toUpperCase().slice(0, 6);
+    const pwrInput = document.querySelector('#voacapQuickForm input[name="power_w"]');
+    if (pwrInput && powerW > 0) pwrInput.value = String(Math.round(powerW));
+    renderQTHDXPins();
+    triggerVOACAPRefresh();
+    refreshConcentricZones();
+    map.closePopup();
+  };
+
+  window.hfPulseSetDX = function (grid) {
+    if (!grid || grid.length < 4) return;
+    state.rxGrid = grid.toUpperCase().slice(0, 6);
+    renderQTHDXPins();
+    triggerVOACAPRefresh();
+    map.closePopup();
+  };
+
+  window.hfPulseImportStationsCSV = async function (input) {
+    if (!input || !input.files || !input.files.length) return;
+    const statusEl = document.getElementById('stationImportStatus');
+    try {
+      const text = await input.files[0].text();
+      const res = await fetch('/v1/stations/import?japan_only=true', {
+        method: 'POST',
+        headers: { 'Content-Type': 'text/csv' },
+        body: text
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        if (statusEl) statusEl.textContent = 'Import error: ' + (data.error || res.status);
+        return;
+      }
+      if (statusEl) statusEl.textContent = `Imported ${data.imported} JP HF broadcast station(s) into map.`;
+      loadReferenceStations();
+    } catch (err) {
+      if (statusEl) statusEl.textContent = 'Import failed: ' + err.message;
+    }
+  };
+
   function renderQTHDXPins() {
     qthDxLayer.clearLayers();
     const txLL = gridToLatLon(state.txGrid) || [35.5, 139.0];
@@ -545,6 +644,8 @@
   });
   const zoneToggle = document.getElementById('layerZones');
   if (zoneToggle) zoneToggle.addEventListener('change', refreshConcentricZones);
+  const beaconToggle = document.getElementById('layerBeacons');
+  if (beaconToggle) beaconToggle.addEventListener('change', loadReferenceStations);
   const termToggle = document.getElementById('layerTerminator');
   if (termToggle) termToggle.addEventListener('change', renderTerminator);
   const gridToggle = document.getElementById('layerGrid');
@@ -596,6 +697,7 @@
   renderMaidenheadGrid();
   renderQTHDXPins();
   refreshConcentricZones();
+  loadReferenceStations();
   refreshMapData();
   if (!isSnapshot) {
     setInterval(refreshMapData, 30000);

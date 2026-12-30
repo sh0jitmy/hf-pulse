@@ -41,5 +41,15 @@
       </tbody>
     </table>
     {{end}}
+
+    <div class="section-title" style="margin-top:12px;">Japan HF Broadcast Schedules (EiBi / Custom CSV Import)</div>
+    <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;font-size:11px;">
+      <span class="muted-note">Built-in: Radio NIKKEI 1/2 (Nagara), NHK World-Japan (Yamata), Shiokaze, JMA JMH.</span>
+      <label class="badge" style="cursor:pointer;background:rgba(244,114,182,0.18);color:#f472b6;border:1px solid rgba(244,114,182,0.4);">
+        Import EiBi / CSV
+        <input type="file" accept=".csv,.txt" style="display:none;" onchange="window.hfPulseImportStationsCSV && window.hfPulseImportStationsCSV(this)" />
+      </label>
+      <span id="stationImportStatus" class="muted-note"></span>
+    </div>
   </div>
 </div>

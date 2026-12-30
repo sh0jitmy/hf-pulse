@@ -1,8 +1,18 @@
 <div class="websdr-grid">
   <div>
     <div class="voacap-meta">
-      <span><strong>Sunspot Number (SSN) &amp; SFI History + 30-Day Forecast</strong></span>
-      <span>Model <span class="badge model">{{.ModelVersion}}</span> · History <strong>{{.HistoryCount}}</strong> pts · Forecast <strong>{{.ForecastCount}}</strong> days</span>
+      <span><strong>Sunspot Number (SSN) &amp; SFI History + Forecast</strong></span>
+      <span class="window-pills" style="margin:0;">
+        <button type="button" class="{{if eq .Days 90}}active{{end}}" hx-get="/ui/components/solar-history?days=90&forecast_days=30" hx-target="#dockSolarBody" hx-swap="innerHTML">90d</button>
+        <button type="button" class="{{if eq .Days 365}}active{{end}}" hx-get="/ui/components/solar-history?days=365&forecast_days=30" hx-target="#dockSolarBody" hx-swap="innerHTML">1y</button>
+        <button type="button" class="{{if eq .Days 1095}}active{{end}}" hx-get="/ui/components/solar-history?days=1095&forecast_days=60" hx-target="#dockSolarBody" hx-swap="innerHTML">3y</button>
+        <button type="button" class="{{if eq .Days 4015}}active{{end}}" hx-get="/ui/components/solar-history?days=4015&forecast_days=90" hx-target="#dockSolarBody" hx-swap="innerHTML">11y Cycle</button>
+        <button type="button" class="{{if eq .Days 0}}active{{end}}" hx-get="/ui/components/solar-history?days=0&forecast_days=90" hx-target="#dockSolarBody" hx-swap="innerHTML">All</button>
+      </span>
+    </div>
+    <div class="voacap-meta" style="margin-bottom:4px;">
+      <span>History <strong>{{.HistoryCount}}</strong> pts ({{.StartDate}} → {{.EndDate}}) · Min <strong>{{printf "%.0f" .MinSSN}}</strong> · Avg <strong>{{printf "%.0f" .AvgSSN}}</strong> · Peak <strong>{{printf "%.0f" .PeakSSN}}</strong></span>
+      <span>Model <span class="badge model">{{.ModelVersion}}</span></span>
     </div>
     {{if .ImportMsg}}
     <p class="badge good" style="margin:0 0 6px 0;">{{.ImportMsg}}</p>
@@ -11,9 +21,10 @@
     <p class="badge bad" style="margin:0 0 6px 0;">{{.ErrorMsg}}</p>
     {{end}}
     <div style="background:#081222;border:1px solid var(--border);border-radius:8px;padding:8px;">
-      <svg viewBox="0 0 640 165" style="width:100%;height:150px;display:block;" aria-label="SSN History and Forecast Chart">
+      <svg viewBox="0 0 640 170" style="width:100%;height:152px;display:block;" aria-label="SSN History and Forecast Chart">
         <line x1="40" y1="15" x2="40" y2="140" stroke="#334e6f" stroke-width="1" />
         <line x1="40" y1="140" x2="625" y2="140" stroke="#334e6f" stroke-width="1" />
+        <line x1="40" y1="78" x2="625" y2="78" stroke="#1e324d" stroke-width="1" stroke-dasharray="3,4" />
         <text x="4" y="22" fill="#8ea9c4" font-size="10">{{printf "%.0f" .MaxSSN}}</text>
         <text x="4" y="82" fill="#8ea9c4" font-size="10">{{printf "%.0f" .MidSSN}}</text>
         <text x="4" y="142" fill="#8ea9c4" font-size="10">0</text>
@@ -26,8 +37,10 @@
         {{if .ForecastPolyline}}
         <polyline fill="none" stroke="#f59e0b" stroke-width="2.2" stroke-dasharray="5,4" points="{{.ForecastPolyline}}" />
         {{end}}
-        <text x="46" y="158" fill="#38bdf8" font-size="10">━━ Observed SSN (Facts)</text>
-        <text x="210" y="158" fill="#f59e0b" font-size="10">╌╌ Forecast SSN (Holt + 27d Solar Rotation, 90% CI)</text>
+        <text x="44" y="156" fill="#8ea9c4" font-size="10">{{.StartDate}}</text>
+        <text x="290" y="156" fill="#38bdf8" font-size="10">━━ Observed SSN</text>
+        <text x="405" y="156" fill="#f59e0b" font-size="10">╌╌ Forecast (+{{.ForecastCount}}d)</text>
+        <text x="560" y="156" fill="#8ea9c4" font-size="10">{{.ForecastEndDate}}</text>
       </svg>
     </div>
   </div>
@@ -40,7 +53,7 @@
       <textarea name="csv_data" rows="5" style="width:100%;background:#071120;color:#e6f1ff;border:1px solid var(--border);border-radius:6px;padding:6px;font-family:monospace;font-size:11px;" placeholder="date,sfi,ssn,k_index&#10;2026-12-01,152,102,2&#10;2026-12-15,168,118,3">{{.SampleCSV}}</textarea>
       <div style="display:flex;gap:8px;margin-top:6px;align-items:center;">
         <button type="submit" class="primary">Import CSV &amp; Re-Forecast</button>
-        <span class="muted-note">Latest Forecast: SSN <strong>{{printf "%.1f" .LatestForecastSSN}}</strong> / SFI <strong>{{printf "%.1f" .LatestForecastSFI}}</strong></span>
+        <span class="muted-note">Forecast End: SSN <strong>{{printf "%.1f" .LatestForecastSSN}}</strong> / SFI <strong>{{printf "%.1f" .LatestForecastSFI}}</strong></span>
       </div>
     </form>
   </div>

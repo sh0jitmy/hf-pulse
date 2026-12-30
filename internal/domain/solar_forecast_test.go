@@ -95,3 +95,90 @@ func TestParseSpaceWeatherCSVAndForecast(t *testing.T) {
 	assert.Empty(t, emptySeries.History)
 	assert.Len(t, emptySeries.Forecast, 10)
 }
+
+func TestBaselineSolarHistoryAndReferenceHFStations(t *testing.T) {
+	t.Parallel()
+
+	all := domain.BaselineSolarHistory(time.Time{})
+	assert.GreaterOrEqual(t, len(all), 50, "expected >=50 Solar Cycle 24-25 baseline records")
+	assert.Equal(t, 2014, all[0].ObservedAt.Year())
+	for _, pt := range all {
+		assert.Equal(t, "noaa-silso-baseline", pt.SourceID)
+		assert.GreaterOrEqual(t, pt.SSN, 0.0)
+		assert.Greater(t, pt.SFI, 60.0)
+	}
+
+	recent := domain.BaselineSolarHistory(time.Date(2024, 1, 1, 0, 0, 0, 0, time.UTC))
+	assert.NotEmpty(t, recent)
+	assert.Less(t, len(recent), len(all))
+	for _, pt := range recent {
+		assert.False(t, pt.ObservedAt.Before(time.Date(2024, 1, 1, 0, 0, 0, 0, time.UTC)))
+	}
+
+	stations := domain.ReferenceHFStations()
+	require.Len(t, stations, 29)
+	ibpCount := 0
+	timeCount := 0
+	bcCount := 0
+	for _, st := range stations {
+		assert.NotEmpty(t, st.Callsign)
+		assert.NotEmpty(t, st.Grid)
+		assert.NotEmpty(t, st.FreqsKHz)
+		assert.GreaterOrEqual(t, st.Lat, -90.0)
+		assert.LessOrEqual(t, st.Lat, 90.0)
+		assert.GreaterOrEqual(t, st.Lon, -180.0)
+		assert.LessOrEqual(t, st.Lon, 180.0)
+		switch st.Category {
+		case domain.StationCategoryBeacon:
+			ibpCount++
+		case domain.StationCategoryTime:
+			timeCount++
+		case domain.StationCategoryBroadcast:
+			bcCount++
+		}
+	}
+	assert.Equal(t, 18, ibpCount)
+	assert.Equal(t, 6, timeCount)
+	assert.Equal(t, 5, bcCount)
+}
+
+func TestBroadcastScheduleParsingAndOnAir(t *testing.T) {
+	t.Parallel()
+
+	// Cross-midnight UTC schedule (Radio NIKKEI 1: 2150-1500 UTC = JST 06:50-24:00)
+	assert.True(t, domain.IsScheduleOnAir("2150-1500", time.Date(2026, 6, 1, 22, 0, 0, 0, time.UTC)))
+	assert.True(t, domain.IsScheduleOnAir("2150-1500", time.Date(2026, 6, 1, 10, 0, 0, 0, time.UTC)))
+	assert.False(t, domain.IsScheduleOnAir("2150-1500", time.Date(2026, 6, 1, 17, 0, 0, 0, time.UTC)))
+	assert.True(t, domain.IsScheduleOnAir("0000-2400", time.Date(2026, 6, 1, 3, 0, 0, 0, time.UTC)))
+
+	eibiCSV := strings.Join([]string{
+		"kHz;Time(UTC);Days;ITU;Station;Lng;Target;Remarks;P;Start;Stop",
+		"6055;2150-1500;;J;Radio Nikkei 1;J;J;nag;1;;",
+		"9595;2150-1500;;J;Radio Nikkei 1;J;J;nag;1;;",
+		"11815;0000-0200;;J;NHK World-Japan;J;SEAs;yam;1;;",
+		"9420;0000-2400;;GRC;Voice of Greece;G;Eu;avl;1;;",
+	}, "\n")
+
+	parsed, err := domain.ParseBroadcastScheduleCSV(strings.NewReader(eibiCSV), domain.BroadcastImportOptions{
+		JapanOnly: true,
+	})
+	require.NoError(t, err)
+	require.Len(t, parsed, 2)
+	assert.Equal(t, "NHK World-Japan", parsed[0].Name)
+	assert.Equal(t, "PM96", parsed[0].Grid)
+	assert.Equal(t, "Radio Nikkei 1", parsed[1].Name)
+	assert.Equal(t, "PM95", parsed[1].Grid)
+	assert.Equal(t, []float64{6055, 9595}, parsed[1].FreqsKHz)
+
+	customCSV := strings.Join([]string{
+		"callsign,name,country,site,grid,freq_khz,mode,power_w,schedule_utc,language,target",
+		"JOZ-TEST,Radio NIKKEI Nemuro Test,Japan,Nemuro (Hokkaido),QN23,6055,AM,50000,2200-1400,Japanese,Japan",
+	}, "\n")
+	customParsed, err := domain.ParseBroadcastScheduleCSV(strings.NewReader(customCSV), domain.BroadcastImportOptions{
+		JapanOnly: true,
+	})
+	require.NoError(t, err)
+	require.Len(t, customParsed, 1)
+	assert.Equal(t, "JOZ-TEST", customParsed[0].Callsign)
+	assert.Equal(t, "QN23", customParsed[0].Grid)
+}
