@@ -277,11 +277,13 @@ def verify_frontend():
     def check_mobile_hfip_and_ml_solar():
         mobs = json.loads(http_get(f"{WEB_URL}/v1/mobiles"))
         assert mobs.get("count", 0) >= 2
-        sim = http_get(f"{WEB_URL}/ui/components/mobile-sim?callsign=JA1MOB/M&tx_grid=PM95&rx_grid=PM74&freq_khz=7074&power_w=50&antenna=whip&antenna_height_m=2.5&attenuation_db=3.0&mode=HFIP48")
-        assert "Optimal Band Now" in sim and "48.0 kHz" in sim
+        cov = json.loads(http_get(f"{WEB_URL}/v1/predict/coverage?lat=35.65&lon=139.75&freq_khz=7074&power_w=50&antenna=whip&antenna_height_m=2.5&attenuation_db=3.0&mode=HFIP48"))
+        assert len(cov.get("coverage", {}).get("range_recommendations", [])) == 3
+        sim = http_get(f"{WEB_URL}/ui/components/mobile-sim?callsign=JA1MOB/M&lat=35.65&lon=139.75&freq_khz=7074&power_w=50&antenna=whip&antenna_height_m=2.5&attenuation_db=3.0&mode=HFIP48")
+        assert "Coverage Footprint" in sim and "48.0 kHz" in sim
         ml = http_get(f"{WEB_URL}/ui/components/solar-history?days=4015&forecast_days=60&algo=ensemble-ml")
         assert "ensemble-ml-v1" in ml and "Backtest MAE" in ml
-        return "Mobile stations API, HF-IP 6/12/24/48kHz simulator, optimal band & SSN Ensemble ML verified"
+        return "Mobile coverage footprint API, arbitrary-point HF-IP 6-48kHz simulator & SSN Ensemble ML verified"
 
     check("Mobile Simulator, HF-IP & SSN ML", "HTTP GET + HTMX", "GET /v1/mobiles, /ui/components/mobile-sim, ?algo=ensemble-ml",
           "Mobile station simulation with height/attenuation, HF-IP 48kHz, optimal band, and SSN ML backtest", check_mobile_hfip_and_ml_solar)

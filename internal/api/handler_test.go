@@ -306,6 +306,17 @@ func TestAPIEndpointsAndAcceptanceCriteria(t *testing.T) {
 	assert.NotNil(t, predResp.Prediction.OptimalBand)
 	assert.NotNil(t, predResp.Prediction.CustomFreqEval)
 
+	res, err = client.Get(ts.URL + "/v1/predict/coverage?lat=35.65&lon=139.75&freq_khz=7074&power_w=50&antenna=whip&antenna_height_m=2.5&attenuation_db=3&mode=HFIP24")
+	require.NoError(t, err)
+	assert.Equal(t, http.StatusOK, res.StatusCode)
+	var covResp struct {
+		Coverage domain.MobileCoverageResult `json:"coverage"`
+	}
+	require.NoError(t, json.NewDecoder(res.Body).Decode(&covResp))
+	_ = res.Body.Close()
+	assert.InDelta(t, 24000.0, covResp.Coverage.BandwidthHz, 0.1)
+	assert.Len(t, covResp.Coverage.RangeRecommendations, 3)
+
 	res, err = client.Get(ts.URL + "/v1/space-weather/history?days=4015&forecast_days=30&algo=ensemble-ml")
 	require.NoError(t, err)
 	assert.Equal(t, http.StatusOK, res.StatusCode)

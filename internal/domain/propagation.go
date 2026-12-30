@@ -240,6 +240,263 @@ type ConcentricPropagationZones struct {
 	EstOneHopFieldDBu float64 `json:"est_one_hop_field_dbuvm"`
 	EstOneHopSMeter   string  `json:"est_one_hop_s_meter"`
 	EstOneHopCNdB     float64 `json:"est_one_hop_cn_db"`
+	EstOneHopSNR      float64 `json:"est_one_hop_snr_db,omitempty"`
+	EstOneHopKbps     float64 `json:"est_one_hop_kbps,omitempty"`
+	EffectiveReachKM  float64 `json:"effective_reach_km,omitempty"`
+	CoverageTier      string  `json:"coverage_tier,omitempty"`
+}
+
+// MobileCoverageRequest specifies an arbitrary map point and mobile station RF equipment
+// to evaluate its omnidirectional HF coverage footprint (ground wave, skip zone, 1-hop, 2-hop).
+type MobileCoverageRequest struct {
+	Grid           string    `json:"grid,omitempty"`
+	Lat            float64   `json:"lat,omitempty"`
+	Lon            float64   `json:"lon,omitempty"`
+	FreqKHz        float64   `json:"freq_khz,omitempty"`
+	PowerW         float64   `json:"power_w"`
+	Antenna        string    `json:"antenna"`
+	AntennaHeightM float64   `json:"antenna_height_m,omitempty"`
+	AttenuationDB  float64   `json:"attenuation_db,omitempty"`
+	BandwidthHz    float64   `json:"bandwidth_hz,omitempty"`
+	Time           time.Time `json:"time,omitempty"`
+}
+
+// RangeBandRecommendation identifies the optimal HF band for a target coverage distance range.
+type RangeBandRecommendation struct {
+	RangeID           string  `json:"range_id"`    // near, regional, dx
+	RangeLabel        string  `json:"range_label"` // e.g. "0–400 km (NVIS)"
+	Band              string  `json:"band"`
+	FreqMHz           float64 `json:"freq_mhz"`
+	ReliabilityPct    int     `json:"reliability_pct"`
+	SNR               float64 `json:"snr"`
+	SMeter            string  `json:"s_meter"`
+	EstThroughputKbps float64 `json:"est_throughput_kbps,omitempty"`
+	NVISActive        bool    `json:"nvis_active"`
+}
+
+// BandCoverageSummary summarizes omnidirectional coverage radii and RF metrics for one HF band.
+type BandCoverageSummary struct {
+	Band               string  `json:"band"`
+	FreqMHz            float64 `json:"freq_mhz"`
+	GroundWaveKM       float64 `json:"ground_wave_km"`
+	SkipZoneOuterKM    float64 `json:"skip_zone_outer_km"`
+	OneHopOuterKM      float64 `json:"one_hop_outer_km"`
+	TwoHopOuterKM      float64 `json:"two_hop_outer_km"`
+	NVISActive         bool    `json:"nvis_active"`
+	ReliabilityPct     int     `json:"reliability_pct"`
+	SNR                float64 `json:"snr"`
+	CNdB               float64 `json:"cn_db"`
+	FieldStrengthDBuVm float64 `json:"field_strength_dbuvm"`
+	SMeter             string  `json:"s_meter"`
+	EstThroughputKbps  float64 `json:"est_throughput_kbps,omitempty"`
+	Open               bool    `json:"open"`
+}
+
+// MobileCoverageResult contains the omnidirectional coverage footprint for the selected
+// frequency/equipment plus distance-range optimal band recommendations and all-band summaries.
+type MobileCoverageResult struct {
+	SourceType           SourceType                 `json:"source_type"`
+	ModelVersion         string                     `json:"model_version"`
+	Lat                  float64                    `json:"lat"`
+	Lon                  float64                    `json:"lon"`
+	Grid                 string                     `json:"grid"`
+	FreqKHz              float64                    `json:"freq_khz"`
+	PowerW               float64                    `json:"power_w"`
+	Antenna              string                     `json:"antenna"`
+	AntennaHeightM       float64                    `json:"antenna_height_m"`
+	AttenuationDB        float64                    `json:"attenuation_db"`
+	BandwidthHz          float64                    `json:"bandwidth_hz"`
+	SpaceWeather         SpaceWeather               `json:"space_weather"`
+	Zones                ConcentricPropagationZones `json:"zones"`
+	RangeRecommendations []RangeBandRecommendation  `json:"range_recommendations"`
+	BandCoverages        []BandCoverageSummary      `json:"band_coverages"`
+	GeneratedAt          time.Time                  `json:"generated_at"`
+}
+
+// EvaluateMobileCoverage computes the omnidirectional HF coverage footprint (ground wave,
+// skip zone, 1-hop, 2-hop, effective reach) from any arbitrary lat/lon or grid point,
+// taking into account frequency, power, antenna, antenna height, attenuation, and HF-IP bandwidth.
+func EvaluateMobileCoverage(req MobileCoverageRequest, sw SpaceWeather, modelVersion string, now time.Time) (MobileCoverageResult, error) {
+	lat, lon, normGrid, err := resolvePredictionPoint(req.Grid, req.Lat, req.Lon)
+	if err != nil {
+		return MobileCoverageResult{}, fmt.Errorf("invalid mobile location: %w", err)
+	}
+	ts := now.UTC()
+	if !req.Time.IsZero() {
+		ts = req.Time.UTC()
+	}
+
+	powerW := req.PowerW
+	if powerW <= 0 {
+		powerW = 50.0
+	}
+	heightM := req.AntennaHeightM
+	if heightM <= 0 {
+		heightM = defaultAntennaHeightM
+	}
+	attenDB := math.Max(0, math.Min(maxAttenuationDB, req.AttenuationDB))
+	bwHz := req.BandwidthHz
+	if bwHz <= 0 {
+		bwHz = defaultBandwidthHz
+	}
+	freqKHz := req.FreqKHz
+	if freqKHz < minHFFreqKHz || freqKHz > maxHFFreqKHz {
+		freqKHz = 7074.0
+	}
+	freqMHz := freqKHz / khzPerMHz
+	bandName := FreqToBand(freqKHz)
+	if bandName == "other" {
+		bandName = fmt.Sprintf("%.3fMHz", freqMHz)
+	}
+
+	sfi := sw.SFI
+	if sfi <= 0 {
+		sfi = DefaultFallbackSFI
+	}
+	kp := math.Max(minKpIndex, math.Min(maxKpIndex, sw.KIndex))
+	dayFactor := solarDayFactor(lat, lon, ts)
+	foF2 := (foF2BaseMHz + foF2SFICoeff*sfi) * (foF2NightFloor + foF2DayWeight*dayFactor) * math.Max(mufMinKpFactor, 1.0-mufKpPenaltyPerUnit*kp)
+	foF2 = math.Round(foF2*roundOneDecimal) / roundOneDecimal
+
+	powerGainDB := powerLogFactorDB * math.Log10(powerW/defaultReferencePowerW)
+	antGainDB := antennaGainDB(req.Antenna)
+
+	evalZonesFor := func(bName string, fMHz float64) (ConcentricPropagationZones, BandPrediction) {
+		// Ground-wave radius scales with wavelength and link margin (power + antenna - attenuation).
+		gwMarginFactor := math.Pow(10.0, (powerGainDB+antGainDB-attenDB)/40.0)
+		groundKM := groundWaveBaseRadiusKM * math.Sqrt(groundWaveRefFreqMHz/math.Max(1.8, fMHz)) * math.Max(0.45, math.Min(1.8, gwMarginFactor))
+		groundKM = math.Round(math.Max(20.0, math.Min(260.0, groundKM)))
+
+		nvis := fMHz <= foF2
+		skipOuterKM := 0.0
+		if !nvis && foF2 > 0 {
+			ratio := fMHz / foF2
+			skipOuterKM = 2.0 * f2VirtualHeightKM * math.Sqrt(math.Max(0, ratio*ratio-1.0))
+			skipOuterKM = math.Round(math.Min(skipZoneMaxRadiusKM, math.Max(groundKM, skipOuterKM)))
+		}
+
+		sampleDist := 900.0
+		if !nvis {
+			sampleDist = math.Max(900.0, (skipOuterKM+oneHopMaxRadiusKM)/2.0)
+		}
+		muf, luf := computeMUFAndLUF(sfi, kp, dayFactor, sampleDist)
+		bp := evaluateBand(HFBandSpec{Name: bName, CenterMHz: fMHz}, muf, luf, sampleDist, 1.0, kp, powerGainDB, antGainDB, heightM, attenDB, bwHz, sw.Stale)
+
+		// Scale effective 1-hop / 2-hop coverage radius by actual SNR margin so attenuation & wide HF-IP BW visibly shrink footprint.
+		oneHopKM := 0.0
+		twoHopKM := 0.0
+		if bp.Open {
+			reachScale := math.Max(0.35, math.Min(1.0, (bp.SNR-openPathMinSNRDB)/22.0))
+			oneHopKM = math.Round(math.Max(skipOuterKM+150.0, oneHopMaxRadiusKM*reachScale))
+			if bp.SNR >= -8.0 {
+				twoHopKM = math.Round(math.Max(oneHopKM+400.0, twoHopMaxRadiusKM*reachScale))
+			}
+		}
+		effReach := groundKM
+		if oneHopKM > effReach {
+			effReach = oneHopKM
+		}
+
+		z := ConcentricPropagationZones{
+			TXGrid:            normGrid,
+			TXLat:             lat,
+			TXLon:             lon,
+			Band:              bName,
+			FreqMHz:           math.Round(fMHz*roundTwoDecimals) / roundTwoDecimals,
+			FoF2MHz:           foF2,
+			GroundWaveKM:      groundKM,
+			SkipZoneOuterKM:   skipOuterKM,
+			OneHopOuterKM:     oneHopKM,
+			TwoHopOuterKM:     twoHopKM,
+			NVISActive:        nvis,
+			EstOneHopFieldDBu: bp.FieldStrengthDBuVm,
+			EstOneHopSMeter:   bp.SMeter,
+			EstOneHopCNdB:     bp.CNdB,
+			EstOneHopSNR:      bp.SNR,
+			EstOneHopKbps:     bp.EstThroughputKbps,
+			EffectiveReachKM:  effReach,
+			CoverageTier:      classifyReliabilityTier(bp.ReliabilityPct),
+		}
+		return z, bp
+	}
+
+	selectedZones, _ := evalZonesFor(bandName, freqMHz)
+
+	allBands := AllHFBands()
+	summaries := make([]BandCoverageSummary, 0, len(allBands))
+	for _, b := range allBands {
+		z, bp := evalZonesFor(b.Name, b.CenterMHz)
+		summaries = append(summaries, BandCoverageSummary{
+			Band:               b.Name,
+			FreqMHz:            b.CenterMHz,
+			GroundWaveKM:       z.GroundWaveKM,
+			SkipZoneOuterKM:    z.SkipZoneOuterKM,
+			OneHopOuterKM:      z.OneHopOuterKM,
+			TwoHopOuterKM:      z.TwoHopOuterKM,
+			NVISActive:         z.NVISActive,
+			ReliabilityPct:     bp.ReliabilityPct,
+			SNR:                bp.SNR,
+			CNdB:               bp.CNdB,
+			FieldStrengthDBuVm: bp.FieldStrengthDBuVm,
+			SMeter:             bp.SMeter,
+			EstThroughputKbps:  bp.EstThroughputKbps,
+			Open:               bp.Open,
+		})
+	}
+
+	// Distance-range optimal band recommendations (Near NVIS / Regional / DX).
+	type rangeSpec struct {
+		id     string
+		label  string
+		distKM float64
+	}
+	rangeSpecs := []rangeSpec{
+		{id: "near", label: "0–400 km (NVIS)", distKM: 200.0},
+		{id: "regional", label: "400–1,500 km (Regional)", distKM: 900.0},
+		{id: "dx", label: "1,500–4,000 km (DX)", distKM: 2600.0},
+	}
+	recs := make([]RangeBandRecommendation, 0, len(rangeSpecs))
+	for _, rs := range rangeSpecs {
+		muf, luf := computeMUFAndLUF(sfi, kp, dayFactor, rs.distKM)
+		hops := math.Max(1.0, math.Ceil(rs.distKM/singleHopMaxKM))
+		candidates := make([]BandPrediction, 0, len(allBands))
+		for _, b := range allBands {
+			candidates = append(candidates, evaluateBand(b, muf, luf, rs.distKM, hops, kp, powerGainDB, antGainDB, heightM, attenDB, bwHz, sw.Stale))
+		}
+		opt := selectOptimalBand(candidates, muf, luf)
+		if opt != nil {
+			recs = append(recs, RangeBandRecommendation{
+				RangeID:           rs.id,
+				RangeLabel:        rs.label,
+				Band:              opt.Band,
+				FreqMHz:           opt.FreqMHz,
+				ReliabilityPct:    opt.ReliabilityPct,
+				SNR:               opt.SNR,
+				SMeter:            opt.SMeter,
+				EstThroughputKbps: opt.EstThroughputKbps,
+				NVISActive:        opt.FreqMHz <= foF2,
+			})
+		}
+	}
+
+	return MobileCoverageResult{
+		SourceType:           SourceTypeModel,
+		ModelVersion:         modelVersion,
+		Lat:                  math.Round(lat*10000.0) / 10000.0,
+		Lon:                  math.Round(lon*10000.0) / 10000.0,
+		Grid:                 normGrid,
+		FreqKHz:              freqKHz,
+		PowerW:               powerW,
+		Antenna:              req.Antenna,
+		AntennaHeightM:       heightM,
+		AttenuationDB:        attenDB,
+		BandwidthHz:          bwHz,
+		SpaceWeather:         sw,
+		Zones:                selectedZones,
+		RangeRecommendations: recs,
+		BandCoverages:        summaries,
+		GeneratedAt:          now.UTC(),
+	}, nil
 }
 
 // EvaluateConcentricZones computes omnidirectional HF ground-wave, skip-zone, and

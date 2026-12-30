@@ -193,14 +193,14 @@ func TestHTMXRadarPagesAndPartials(t *testing.T) {
 			contains: []string{"ライブ HF バンド活動", "日本 HF 短波放送スケジュール", "EiBi / CSV 取込"},
 		},
 		{
-			name:     "Mobile Station RF Simulator Partial (HF-IP 24kHz)",
-			path:     "/ui/components/mobile-sim?callsign=JA1MOB/M&tx_grid=PM95&rx_grid=PM74&freq_khz=7074&power_w=50&antenna=whip&antenna_height_m=2.5&attenuation_db=3.0&mode=HFIP24",
-			contains: []string{"Mobile Station RF Simulator", "Optimal Band Now", "7074.0 kHz", "HF-IP 24 kHz", "24.0 kHz"},
+			name:     "Mobile Coverage Footprint Simulator Partial (HF-IP 24kHz)",
+			path:     "/ui/components/mobile-sim?callsign=JA1MOB/M&lat=35.65&lon=139.75&freq_khz=7074&power_w=50&antenna=whip&antenna_height_m=2.5&attenuation_db=3.0&mode=HFIP24",
+			contains: []string{"Mobile Coverage Footprint Simulator", "Coverage Footprint", "7074.0 kHz", "HF-IP 24 kHz", "24.0 kHz"},
 		},
 		{
-			name:     "Japanese Mobile Station RF Simulator (?lang=ja)",
-			path:     "/ui/components/mobile-sim?lang=ja&mode=HFIP48",
-			contains: []string{"移動局 RF シミュレーター", "現在の最適バンド", "HF-IP 48 kHz"},
+			name:     "Japanese Mobile Coverage Footprint Simulator (?lang=ja)",
+			path:     "/ui/components/mobile-sim?lang=ja&lat=35.65&lon=139.75&mode=HFIP48",
+			contains: []string{"移動局 覆域(カバレッジ)シミュレーター", "覆域 (カバレッジ) サマリー", "HF-IP 48 kHz"},
 		},
 		{
 			name:     "SSN ML Forecast Partial (Ridge ML)",

@@ -89,6 +89,7 @@ type PageData struct {
 func NewUIServer(deps Dependencies) (*UIServer, error) {
 	funcMap := template.FuncMap{
 		"mul100":  func(v float64) float64 { return v * percentageScale },
+		"mul1000": func(v float64) float64 { return v * 1000.0 },
 		"div1000": func(v float64) float64 { return v / 1000.0 },
 		"t":       Translate,
 	}
@@ -533,14 +534,31 @@ func (s *UIServer) handleMobileSimulator(w http.ResponseWriter, r *http.Request)
 	if callsign == "" {
 		callsign = "JA1MOB/M"
 	}
-	txGrid := strings.ToUpper(strings.TrimSpace(q.Get("tx_grid")))
-	if txGrid == "" {
-		txGrid = defaultPredictTX
+	grid := strings.ToUpper(strings.TrimSpace(q.Get("grid")))
+	if grid == "" {
+		grid = strings.ToUpper(strings.TrimSpace(q.Get("tx_grid")))
 	}
-	rxGrid := strings.ToUpper(strings.TrimSpace(q.Get("rx_grid")))
-	if rxGrid == "" {
-		rxGrid = "PM74"
+	lat := 35.65
+	lon := 139.75
+	hasLatLon := false
+	if rawLat := strings.TrimSpace(q.Get("lat")); rawLat != "" {
+		if v, err := strconv.ParseFloat(rawLat, 64); err == nil {
+			lat = v
+			hasLatLon = true
+		}
 	}
+	if rawLon := strings.TrimSpace(q.Get("lon")); rawLon != "" {
+		if v, err := strconv.ParseFloat(rawLon, 64); err == nil {
+			lon = v
+			hasLatLon = true
+		}
+	}
+	if hasLatLon {
+		grid = "" // Prefer exact clicked lat/lon over grid center.
+	} else if grid == "" {
+		grid = defaultPredictTX
+	}
+
 	freqKHz := 7074.0
 	if raw := strings.TrimSpace(q.Get("freq_khz")); raw != "" {
 		if v, err := strconv.ParseFloat(raw, 64); err == nil && v > 0 {
@@ -576,8 +594,9 @@ func (s *UIServer) handleMobileSimulator(w http.ResponseWriter, r *http.Request)
 
 	data := map[string]any{
 		"Callsign":       callsign,
-		"TXGrid":         txGrid,
-		"RXGrid":         rxGrid,
+		"Grid":           grid,
+		"Lat":            lat,
+		"Lon":            lon,
 		"FreqKHz":        freqKHz,
 		"PowerW":         powerW,
 		"Antenna":        antenna,
@@ -592,20 +611,21 @@ func (s *UIServer) handleMobileSimulator(w http.ResponseWriter, r *http.Request)
 		return
 	}
 
-	resp, err := s.deps.Predict.Predict(r.Context(), domain.PredictionRequest{
-		TXGrid:         txGrid,
-		RXGrid:         rxGrid,
+	cov, _, err := s.deps.Predict.MobileCoverage(r.Context(), domain.MobileCoverageRequest{
+		Grid:           grid,
+		Lat:            lat,
+		Lon:            lon,
+		FreqKHz:        freqKHz,
 		PowerW:         powerW,
 		Antenna:        antenna,
 		AntennaHeightM: heightM,
 		AttenuationDB:  attenDB,
 		BandwidthHz:    domain.BandwidthForMode(mode),
-		TargetFreqKHz:  freqKHz,
 	})
 	if err != nil {
 		data["ErrorMsg"] = err.Error()
 	} else {
-		data["Result"] = &resp.Prediction
+		data["Coverage"] = &cov
 	}
 	s.renderPartial(w, r, "mobile_simulator.html", data)
 }

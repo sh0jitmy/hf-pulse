@@ -224,6 +224,22 @@ func TestHFIPBandwidthsMobileParamsAndOptimalBand(t *testing.T) {
 	}, sw, "test-v1", now)
 	require.NoError(t, err)
 	assert.Less(t, resHighAtten.CustomFreqEval.SNR, resLowAtten.CustomFreqEval.SNR, "higher attenuation and wider 48kHz BW should lower SNR")
+
+	cov, err := domain.EvaluateMobileCoverage(domain.MobileCoverageRequest{
+		Lat:            35.65,
+		Lon:            139.75,
+		FreqKHz:        7074,
+		PowerW:         50,
+		Antenna:        "whip",
+		AntennaHeightM: 2.5,
+		AttenuationDB:  3.0,
+		BandwidthHz:    domain.BandwidthForMode("HFIP12"),
+		Time:           now,
+	}, sw, "test-v1", now)
+	require.NoError(t, err)
+	assert.Positive(t, cov.Zones.GroundWaveKM)
+	assert.Len(t, cov.RangeRecommendations, 3)
+	assert.NotEmpty(t, cov.BandCoverages)
 }
 
 func TestSolarForecastMLAlgorithmsAndBacktest(t *testing.T) {

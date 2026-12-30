@@ -93,6 +93,7 @@
   const localLayer = L.layerGroup().addTo(map);
   const nodeLayer = L.layerGroup().addTo(map);
   const mobileLayer = L.layerGroup().addTo(map);
+  const mobileCoverageLayer = L.layerGroup().addTo(map);
   const qthDxLayer = L.layerGroup().addTo(map);
 
   function shiftGeoJSONCoords(coords, lonShift) {
@@ -417,8 +418,8 @@
     const fd = new FormData(form);
     const payload = {
       callsign: String(fd.get('callsign') || '').trim(),
-      grid: String(fd.get('tx_grid') || '').trim(),
-      target_grid: String(fd.get('rx_grid') || '').trim(),
+      lat: Number(fd.get('lat')) || 35.65,
+      lon: Number(fd.get('lon')) || 139.75,
       freq_khz: Number(fd.get('freq_khz')) || 7074,
       power_w: Number(fd.get('power_w')) || 50,
       antenna: String(fd.get('antenna') || 'whip'),
@@ -445,6 +446,116 @@
     }
   };
 
+  window.hfPulseSelectMobileFreq = function (freqKHz) {
+    const inp = document.getElementById('mobFreqInput');
+    const form = document.getElementById('mobileSimForm');
+    if (inp && form) {
+      inp.value = String(freqKHz);
+      form.requestSubmit();
+    }
+  };
+
+  async function renderMobileCoverageFromMeta() {
+    mobileCoverageLayer.clearLayers();
+    const meta = document.getElementById('mobileCoverageMeta');
+    const dockMobile = document.getElementById('dockMobile');
+    if (!meta || !dockMobile || !dockMobile.classList.contains('active')) return;
+
+    const params = new URLSearchParams({
+      lat: meta.dataset.lat || '35.65',
+      lon: meta.dataset.lon || '139.75',
+      freq_khz: meta.dataset.freqKhz || '7074',
+      power_w: meta.dataset.powerW || '50',
+      antenna: meta.dataset.antenna || 'whip',
+      antenna_height_m: meta.dataset.heightM || '2.5',
+      attenuation_db: meta.dataset.attenDb || '3.0',
+      mode: meta.dataset.mode || 'HFIP12'
+    });
+
+    try {
+      const res = await fetch('/v1/predict/coverage?' + params.toString());
+      if (!res.ok) return;
+      const data = await res.json();
+      const cov = data.coverage;
+      if (!cov || !cov.zones) return;
+      const z = cov.zones;
+
+      const tierColor = z.coverage_tier === 'strong' ? '#22c55e'
+        : z.coverage_tier === 'good' ? '#38bdf8'
+        : z.coverage_tier === 'marginal' ? '#f59e0b'
+        : '#f43f5e';
+
+      for (const lonShift of [0, 360]) {
+        const center = [cov.lat, cov.lon + lonShift];
+        if (z.two_hop_outer_km > 0) {
+          L.circle(center, {
+            radius: z.two_hop_outer_km * 1000,
+            color: '#f59e0b',
+            weight: 1.3,
+            dashArray: '5 6',
+            fillColor: '#f59e0b',
+            fillOpacity: 0.05
+          })
+            .bindTooltip(`${meta.dataset.callsign || 'Mobile'} · 2-Hop Coverage (~${z.two_hop_outer_km} km · ${z.band})`)
+            .addTo(mobileCoverageLayer);
+        }
+        if (z.one_hop_outer_km > 0) {
+          L.circle(center, {
+            radius: z.one_hop_outer_km * 1000,
+            color: tierColor,
+            weight: 2.0,
+            fillColor: tierColor,
+            fillOpacity: 0.14
+          })
+            .bindTooltip(`${meta.dataset.callsign || 'Mobile'} · 1-Hop Coverage (~${z.one_hop_outer_km} km · S/N ${z.est_one_hop_snr_db} dB · ${z.est_one_hop_s_meter}${z.est_one_hop_kbps > 0 ? ' · ' + z.est_one_hop_kbps + ' kbps' : ''})`)
+            .addTo(mobileCoverageLayer);
+        }
+        if (!z.nvis_active && z.skip_zone_outer_km > z.ground_wave_km) {
+          L.circle(center, {
+            radius: z.skip_zone_outer_km * 1000,
+            color: '#94a3b8',
+            weight: 1.4,
+            dashArray: '6 5',
+            fillColor: '#050c17',
+            fillOpacity: 0.30
+          })
+            .bindTooltip(`Skip (Dead) Zone: ${z.ground_wave_km}–${z.skip_zone_outer_km} km`)
+            .addTo(mobileCoverageLayer);
+        }
+        L.circle(center, {
+          radius: z.ground_wave_km * 1000,
+          color: '#34d399',
+          weight: 2.0,
+          fillColor: '#34d399',
+          fillOpacity: 0.28
+        })
+          .bindTooltip(`Ground Wave Coverage (0–${z.ground_wave_km} km)`)
+          .addTo(mobileCoverageLayer);
+      }
+
+      // Draggable Mobile Coverage Pin
+      const pin = L.marker([cov.lat, cov.lon], {
+        draggable: true,
+        icon: makePinIcon(`🚗 ${meta.dataset.callsign || 'MOB'}`, 'qth-pin')
+      }).addTo(mobileCoverageLayer);
+
+      pin.on('dragend', () => {
+        const pos = pin.getLatLng();
+        let normLon = ((pos.lng + 180) % 360 + 360) % 360 - 180;
+        const latEl = document.getElementById('mobLatInput');
+        const lonEl = document.getElementById('mobLonInput');
+        const form = document.getElementById('mobileSimForm');
+        if (latEl && lonEl && form) {
+          latEl.value = pos.lat.toFixed(4);
+          lonEl.value = normLon.toFixed(4);
+          form.requestSubmit();
+        }
+      });
+    } catch (_err) {
+      // Ignore transient errors
+    }
+  }
+
   window.hfPulseOpenMobileSim = function (qs) {
     const mobileTab = document.querySelector('.dock-tab[data-tab="mobile"]');
     if (mobileTab) mobileTab.click();
@@ -468,8 +579,8 @@
       for (const m of mobiles) {
         const qs = new URLSearchParams({
           callsign: m.callsign || '',
-          tx_grid: m.grid || 'PM95',
-          rx_grid: m.target_grid || 'PM74',
+          lat: String(m.lat || 35.65),
+          lon: String(m.lon || 139.75),
           freq_khz: String(m.freq_khz || 7074),
           power_w: String(m.power_w || 50),
           antenna: m.antenna || 'whip',
@@ -481,7 +592,7 @@
         const popupHTML = `
           <div style="font-size:12px;line-height:1.45;min-width:210px;">
             <strong>🚗 ${m.callsign}</strong> ${m.name ? '— ' + m.name : ''}<br/>
-            <span>Grid <code>${m.grid}</code> → <code>${m.target_grid || 'PM95'}</code> · ${m.power_w}W · ${m.antenna} (${m.antenna_height_m}m)</span><br/>
+            <span>Grid <code>${m.grid}</code> (${Number(m.lat).toFixed(2)}, ${Number(m.lon).toFixed(2)}) · ${m.power_w}W · ${m.antenna} (${m.antenna_height_m}m)</span><br/>
             <span style="color:#64748b;">${m.freq_khz} kHz · ${m.mode} · Atten ${m.attenuation_db} dB</span><br/>
             <div style="margin-top:6px;">
               <button type="button" onclick="window.hfPulseOpenMobileSim('${qs}')" style="background:#22c55e;color:#04101d;border:none;border-radius:4px;padding:3px 7px;font-weight:700;cursor:pointer;">${msg.openMobileSim}</button>
@@ -804,6 +915,11 @@
       if (panel) panel.classList.add('active');
       const dock = document.getElementById('workbenchDock');
       if (dock) dock.classList.remove('collapsed');
+      if (tab.dataset.tab === 'mobile') {
+        renderMobileCoverageFromMeta();
+      } else {
+        mobileCoverageLayer.clearLayers();
+      }
       setTimeout(() => map.invalidateSize(), 50);
     });
   });
@@ -824,6 +940,23 @@
       const drawer = document.getElementById('detailDrawer');
       if (drawer) drawer.classList.add('open');
     }
+    if (ev.detail && ev.detail.target && ev.detail.target.id === 'dockMobileBody') {
+      renderMobileCoverageFromMeta();
+    }
+  });
+
+  // Click anywhere on the map while the Mobile Coverage tab is active to move the mobile station & recalculate coverage.
+  map.on('click', (ev) => {
+    const dockMobile = document.getElementById('dockMobile');
+    if (!dockMobile || !dockMobile.classList.contains('active')) return;
+    const latEl = document.getElementById('mobLatInput');
+    const lonEl = document.getElementById('mobLonInput');
+    const form = document.getElementById('mobileSimForm');
+    if (!latEl || !lonEl || !form) return;
+    const normLon = ((ev.latlng.lng + 180) % 360 + 360) % 360 - 180;
+    latEl.value = ev.latlng.lat.toFixed(4);
+    lonEl.value = normLon.toFixed(4);
+    form.requestSubmit();
   });
 
   map.on('zoomend', refreshMapData);

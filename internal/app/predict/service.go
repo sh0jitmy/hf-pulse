@@ -162,6 +162,19 @@ func (s *Service) ConcentricZones(ctx context.Context, txGrid, band string, powe
 	return zones, meta, nil
 }
 
+// MobileCoverage evaluates omnidirectional HF coverage footprint and distance-range optimal
+// bands from an arbitrary map point using the mobile station's frequency, power, antenna,
+// antenna height, attenuation, and HF-IP channel bandwidth.
+func (s *Service) MobileCoverage(ctx context.Context, req domain.MobileCoverageRequest) (domain.MobileCoverageResult, domain.ResponseMeta, error) {
+	now := time.Now().UTC()
+	sw, meta := s.currentSpaceWeatherAndMeta(ctx, now)
+	res, err := domain.EvaluateMobileCoverage(req, sw, s.predictor.ModelVersion(), now)
+	if err != nil {
+		return domain.MobileCoverageResult{}, meta, err
+	}
+	return res, meta, nil
+}
+
 // SolarHistoryAndForecast returns historical SSN/SFI observations (facts, merged with
 // the bundled Solar Cycle 24-25 baseline when DB history is sparse) and time-series forecast (model).
 func (s *Service) SolarHistoryAndForecast(ctx context.Context, historyDays, forecastDays int) (domain.SolarSeriesResult, domain.ResponseMeta, error) {

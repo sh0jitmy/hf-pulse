@@ -159,6 +159,7 @@ func (s *Server) registerRoutes() {
 	s.mux.HandleFunc("DELETE /v1/mobiles/{id}", s.handleDeleteMobile)
 	s.mux.HandleFunc("GET /v1/predict", s.handlePredict)
 	s.mux.HandleFunc("GET /v1/predict/zones", s.handlePredictZones)
+	s.mux.HandleFunc("GET /v1/predict/coverage", s.handlePredictCoverage)
 	s.mux.HandleFunc("GET /v1/status", s.handleStatus)
 	s.mux.HandleFunc("GET /v1/space-weather", s.handleSpaceWeather)
 	s.mux.HandleFunc("GET /v1/space-weather/history", s.handleSpaceWeatherHistory)
@@ -395,6 +396,39 @@ func (s *Server) handlePredictZones(w http.ResponseWriter, r *http.Request) {
 		"generated_at": meta.GeneratedAt,
 		"source_ages":  meta.SourceAges,
 		"zones":        zones,
+	})
+}
+
+func (s *Server) handlePredictCoverage(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	bwHz := parseFloatDefault(q.Get("bandwidth_hz"), 0)
+	if bwHz <= 0 && q.Get("mode") != "" {
+		bwHz = domain.BandwidthForMode(q.Get("mode"))
+	}
+	req := domain.MobileCoverageRequest{
+		Grid:           strings.TrimSpace(q.Get("grid")),
+		Lat:            parseFloatDefault(q.Get("lat"), 0),
+		Lon:            parseFloatDefault(q.Get("lon"), 0),
+		FreqKHz:        parseFloatDefault(q.Get("freq_khz"), 7074),
+		PowerW:         parseFloatDefault(q.Get("power_w"), 50),
+		Antenna:        strings.TrimSpace(q.Get("antenna")),
+		AntennaHeightM: parseFloatDefault(q.Get("antenna_height_m"), 2.5),
+		AttenuationDB:  parseFloatDefault(q.Get("attenuation_db"), 0),
+		BandwidthHz:    bwHz,
+	}
+	if req.Grid == "" && req.Lat == 0 && req.Lon == 0 {
+		req.Grid = "PM95"
+	}
+	cov, meta, err := s.deps.Predict.MobileCoverage(r.Context(), req)
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"degraded":     meta.Degraded,
+		"generated_at": meta.GeneratedAt,
+		"source_ages":  meta.SourceAges,
+		"coverage":     cov,
 	})
 }
 
