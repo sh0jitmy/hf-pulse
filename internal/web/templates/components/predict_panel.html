@@ -1,4 +1,4 @@
-<div class="section-title">HF Propagation Predictor (source_type=model)</div>
+<div class="section-title">{{t .Lang "predict_title"}}</div>
 <form class="predict-form"
       hx-get="/ui/components/predict"
       hx-target="#drawerContent"
@@ -12,20 +12,20 @@
     <option value="vertical"{{if eq .Antenna "vertical"}} selected{{end}}>Vertical</option>
     <option value="efhw"{{if eq .Antenna "efhw"}} selected{{end}}>EFHW</option>
   </select>
-  <button type="submit" class="primary">Calculate Propagation</button>
+  <button type="submit" class="primary">{{t .Lang "predict_calc_btn"}}</button>
 </form>
 
 {{if .ErrorMsg}}
 <p class="badge bad">{{.ErrorMsg}}</p>
 {{else if .Result}}
-<div class="kv"><span>Distance / Bearing</span><span>{{printf "%.0f" .Result.DistanceKM}} km / {{printf "%.0f" .Result.BearingDeg}}°</span></div>
+<div class="kv"><span>{{t .Lang "predict_dist_az"}}</span><span>{{printf "%.0f" .Result.DistanceKM}} km / {{printf "%.0f" .Result.BearingDeg}}°</span></div>
 <div class="kv"><span>MUF / LUF</span><span>{{printf "%.1f" .Result.MUF}} / {{printf "%.1f" .Result.LUF}} MHz</span></div>
-<div class="kv"><span>Model</span><span class="badge model">{{.Result.ModelVersion}}</span></div>
-<div class="kv"><span>Space Weather</span><span>SFI {{printf "%.0f" .Result.SpaceWeather.SFI}} · Kp {{printf "%.1f" .Result.SpaceWeather.KIndex}}{{if .Result.SpaceWeather.Stale}} (stale){{end}}</span></div>
+<div class="kv"><span>{{t .Lang "solar_model"}}</span><span class="badge model">{{.Result.ModelVersion}}</span></div>
+<div class="kv"><span>{{t .Lang "predict_space_wx"}}</span><span>SFI {{printf "%.0f" .Result.SpaceWeather.SFI}} · Kp {{printf "%.1f" .Result.SpaceWeather.KIndex}}{{if .Result.SpaceWeather.Stale}} (stale){{end}}</span></div>
 
 <table class="band-table">
   <thead>
-    <tr><th>Band</th><th>SNR</th><th>Conf</th><th>Delay</th><th>State</th></tr>
+    <tr><th>{{t .Lang "col_band"}}</th><th>SNR</th><th>{{t .Lang "col_conf"}}</th><th>{{t .Lang "col_delay"}}</th><th>{{t .Lang "col_state"}}</th></tr>
   </thead>
   <tbody>
   {{range .Result.Bands}}

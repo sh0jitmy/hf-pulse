@@ -26,18 +26,18 @@
     </select>
   </form>
   <span class="legend">
-    <i class="cell-strong"></i>Strong
-    <i class="cell-good"></i>Good
-    <i class="cell-marginal"></i>Marginal
-    <i class="cell-weak"></i>Weak
-    <i class="cell-closed"></i>Closed
+    <i class="cell-strong"></i>{{t .Lang "legend_strong"}}
+    <i class="cell-good"></i>{{t .Lang "legend_good"}}
+    <i class="cell-marginal"></i>{{t .Lang "legend_marginal"}}
+    <i class="cell-weak"></i>{{t .Lang "legend_weak"}}
+    <i class="cell-closed"></i>{{t .Lang "legend_closed"}}
   </span>
 </div>
 <div class="voacap-table-wrap">
   <table class="voacap-matrix">
     <thead>
       <tr>
-        <th class="band-col">Band (MHz)</th>
+        <th class="band-col">{{t .Lang "band_mhz"}}</th>
         {{range .Hours}}
         <th class="{{if eq . $.Matrix.CurrentHour}}now-col{{end}}">{{printf "%02d" .}}Z</th>
         {{end}}

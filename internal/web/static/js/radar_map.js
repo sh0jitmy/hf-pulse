@@ -9,9 +9,38 @@
   if (!mapEl || typeof L === 'undefined') return;
 
   const isSnapshot = new URLSearchParams(window.location.search).get('snapshot') === '1';
+  const lang = (mapEl.dataset.lang || 'en').toLowerCase().startsWith('ja') ? 'ja' : 'en';
   const staticPrefix = mapEl.dataset.staticPrefix || '/static';
   const customTileURL = (mapEl.dataset.tileUrl || '').trim();
   const customTileAttr = (mapEl.dataset.tileAttribution || '').trim();
+
+  const I18N = {
+    en: {
+      onAir: 'ON AIR',
+      offAir: 'OFF AIR',
+      setTX: 'Set as TX (QTH)',
+      setDX: 'Set as DX Target',
+      websdr: 'WebSDR ↗',
+      freqMHz: 'Freq (MHz)',
+      minimize: 'Minimize',
+      expand: 'Expand',
+      importedPrefix: 'Imported ',
+      importedSuffix: ' JP HF broadcast station(s) into map.'
+    },
+    ja: {
+      onAir: '放送中',
+      offAir: '休止中',
+      setTX: '送信元(QTH)に設定',
+      setDX: 'DX目標に設定',
+      websdr: 'WebSDRで聴く ↗',
+      freqMHz: '周波数 (MHz)',
+      minimize: '最小化',
+      expand: '展開',
+      importedPrefix: '日本のHF放送局を ',
+      importedSuffix: ' 件取り込み地図に反映しました。'
+    }
+  };
+  const msg = I18N[lang] || I18N.en;
 
   const state = {
     window: '15m',
@@ -321,8 +350,8 @@
         const powerLabel = st.power_w >= 1000 ? `${(st.power_w / 1000).toFixed(0)}kW` : `${st.power_w}W`;
         const onAirBadge = isBroadcast
           ? (st.on_air
-              ? '<span style="background:#10b981;color:#04101d;padding:1px 5px;border-radius:3px;font-weight:700;font-size:10px;margin-left:4px;">ON AIR</span>'
-              : '<span style="background:#64748b;color:#fff;padding:1px 5px;border-radius:3px;font-weight:700;font-size:10px;margin-left:4px;">OFF AIR</span>')
+              ? `<span style="background:#10b981;color:#04101d;padding:1px 5px;border-radius:3px;font-weight:700;font-size:10px;margin-left:4px;">${msg.onAir}</span>`
+              : `<span style="background:#64748b;color:#fff;padding:1px 5px;border-radius:3px;font-weight:700;font-size:10px;margin-left:4px;">${msg.offAir}</span>`)
           : '';
         const extraMeta = isBroadcast
           ? `<span style="color:#94a3b8;">${st.site ? st.site + ' · ' : ''}UTC ${st.schedule_utc || '0000-2400'}${st.target_area ? ' · ' + st.target_area : ''}</span><br/>`
@@ -333,11 +362,11 @@
             <strong>${st.callsign}</strong> — ${st.name}${onAirBadge}<br/>
             <span>${st.country} · Grid <code>${st.grid}</code> · ${powerLabel} ${st.mode}</span><br/>
             ${extraMeta}
-            <span style="color:#64748b;">Freq (MHz): ${freqsMHz}</span><br/>
+            <span style="color:#64748b;">${msg.freqMHz}: ${freqsMHz}</span><br/>
             <div style="margin-top:6px;display:flex;gap:6px;flex-wrap:wrap;">
-              ${isBroadcast ? `<button type="button" onclick="window.hfPulseSetTX('${st.grid}', ${Math.min(1500, st.power_w)})" style="background:#f472b6;color:#04101d;border:none;border-radius:4px;padding:3px 7px;font-weight:700;cursor:pointer;">Set as TX (QTH)</button>` : ''}
-              <button type="button" onclick="window.hfPulseSetDX('${st.grid}')" style="background:#0ea5e9;color:#04101d;border:none;border-radius:4px;padding:3px 7px;font-weight:700;cursor:pointer;">Set as DX Target</button>
-              ${st.websdr_url ? `<a href="${st.websdr_url}" target="_blank" rel="noopener noreferrer" style="padding:3px 4px;">WebSDR ↗</a>` : ''}
+              ${isBroadcast ? `<button type="button" onclick="window.hfPulseSetTX('${st.grid}', ${Math.min(1500, st.power_w)})" style="background:#f472b6;color:#04101d;border:none;border-radius:4px;padding:3px 7px;font-weight:700;cursor:pointer;">${msg.setTX}</button>` : ''}
+              <button type="button" onclick="window.hfPulseSetDX('${st.grid}')" style="background:#0ea5e9;color:#04101d;border:none;border-radius:4px;padding:3px 7px;font-weight:700;cursor:pointer;">${msg.setDX}</button>
+              ${st.websdr_url ? `<a href="${st.websdr_url}" target="_blank" rel="noopener noreferrer" style="padding:3px 4px;">${msg.websdr}</a>` : ''}
             </div>
           </div>`;
 
@@ -393,7 +422,7 @@
         if (statusEl) statusEl.textContent = 'Import error: ' + (data.error || res.status);
         return;
       }
-      if (statusEl) statusEl.textContent = `Imported ${data.imported} JP HF broadcast station(s) into map.`;
+      if (statusEl) statusEl.textContent = `${msg.importedPrefix}${data.imported}${msg.importedSuffix}`;
       loadReferenceStations();
     } catch (err) {
       if (statusEl) statusEl.textContent = 'Import failed: ' + err.message;
@@ -587,6 +616,17 @@
   };
 
   // UI Event Wiring
+  const langSel = document.getElementById('langSelect');
+  if (langSel) {
+    langSel.addEventListener('change', (e) => {
+      const nextLang = e.target.value === 'ja' ? 'ja' : 'en';
+      document.cookie = `hf_pulse_lang=${nextLang}; path=/; max-age=31536000; SameSite=Lax`;
+      const url = new URL(window.location.href);
+      url.searchParams.set('lang', nextLang);
+      window.location.href = url.toString();
+    });
+  }
+
   const baseSel = document.getElementById('basemapSelect');
   if (baseSel) {
     baseSel.addEventListener('change', (e) => {
@@ -673,7 +713,7 @@
       const dock = document.getElementById('workbenchDock');
       if (!dock) return;
       dock.classList.toggle('collapsed');
-      toggleDockBtn.textContent = dock.classList.contains('collapsed') ? 'Expand' : 'Minimize';
+      toggleDockBtn.textContent = dock.classList.contains('collapsed') ? msg.expand : msg.minimize;
       setTimeout(() => map.invalidateSize(), 50);
     });
   }

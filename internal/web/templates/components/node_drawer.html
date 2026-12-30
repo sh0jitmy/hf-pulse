@@ -1,17 +1,17 @@
 {{if not .Found}}
-<p class="muted-note">Receiver node "{{.NodeID}}" not found.</p>
+<p class="muted-note">{{t .Lang "node_not_found"}} ({{.NodeID}})</p>
 {{else}}
-<div class="section-title">Receiver Node Telemetry (Append)</div>
-<div class="kv"><span>Node ID</span><strong>{{.Node.NodeID}}</strong></div>
-<div class="kv"><span>Source Type</span><span class="badge sdr">{{.Node.SourceType}}</span></div>
-<div class="kv"><span>Grid Locator</span><span>{{.Node.Grid}}</span></div>
-<div class="kv"><span>Status</span><span class="badge {{if .Node.Online}}good{{else}}bad{{end}}">{{if .Node.Online}}ONLINE{{else}}OFFLINE{{end}}</span></div>
-<div class="kv"><span>Last Heartbeat</span><span>{{.HeartbeatText}}</span></div>
-<div class="kv"><span>Noise Floor</span><span>{{printf "%.1f" .Node.NoiseFloorDBm}} dBm</span></div>
-<div class="kv"><span>Band Occupancy</span><span>{{printf "%.1f" .Node.OccupancyPct}}%</span></div>
-<div class="kv"><span>Clock Skew Suspect</span><span class="badge {{if .Node.ClockSkewSuspect}}warn{{else}}good{{end}}">{{.Node.ClockSkewSuspect}}</span></div>
+<div class="section-title">{{t .Lang "node_telemetry_title"}}</div>
+<div class="kv"><span>{{t .Lang "node_id"}}</span><strong>{{.Node.NodeID}}</strong></div>
+<div class="kv"><span>{{t .Lang "node_source_type"}}</span><span class="badge sdr">{{.Node.SourceType}}</span></div>
+<div class="kv"><span>{{t .Lang "node_grid"}}</span><span>{{.Node.Grid}}</span></div>
+<div class="kv"><span>{{t .Lang "node_status"}}</span><span class="badge {{if .Node.Online}}good{{else}}bad{{end}}">{{if .Node.Online}}ONLINE{{else}}OFFLINE{{end}}</span></div>
+<div class="kv"><span>{{t .Lang "node_last_hb"}}</span><span>{{.HeartbeatText}}</span></div>
+<div class="kv"><span>{{t .Lang "node_noise_floor"}}</span><span>{{printf "%.1f" .Node.NoiseFloorDBm}} dBm</span></div>
+<div class="kv"><span>{{t .Lang "node_occupancy"}}</span><span>{{printf "%.1f" .Node.OccupancyPct}}%</span></div>
+<div class="kv"><span>{{t .Lang "node_clock_skew"}}</span><span class="badge {{if .Node.ClockSkewSuspect}}warn{{else}}good{{end}}">{{.Node.ClockSkewSuspect}}</span></div>
 {{if .Node.WebSDRURL}}
-<div class="section-title">WebSDR Link</div>
+<div class="section-title">{{t .Lang "node_websdr_link"}}</div>
 <p><a href="{{.Node.WebSDRURL}}" target="_blank" rel="noopener noreferrer">{{.Node.WebSDRURL}} ↗</a></p>
 {{end}}
 {{end}}

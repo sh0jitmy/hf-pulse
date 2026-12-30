@@ -264,6 +264,16 @@ def verify_frontend():
     check("HF Beacons & 11y Solar Cycle History", "HTTP GET + HTMX", "GET /v1/stations, /ui/components/solar-history",
           "24 worldwide HF beacon/time stations and multi-year Solar Cycle 24-25 SSN history", check_stations_and_solar_cycle)
 
+    def check_i18n_japanese():
+        ja_html = http_get(f"{WEB_URL}/?lang=ja")
+        assert '<html lang="ja">' in ja_html and "表示レイヤー" in ja_html and "24時間 伝播チャート" in ja_html
+        ja_solar = http_get(f"{WEB_URL}/ui/components/solar-history?lang=ja&days=4015&forecast_days=90")
+        assert "太陽黒点数 (SSN)" in ja_solar and "11年周期" in ja_solar
+        return "Japanese i18n (?lang=ja) SSR & HTMX partials rendered cleanly"
+
+    check("Frontend i18n (English / Japanese)", "HTTP GET + HTMX", "GET /?lang=ja, /ui/components/solar-history?lang=ja",
+          "Localized Japanese UI labels across SSR page and HTMX partials", check_i18n_japanese)
+
     return results
 
 

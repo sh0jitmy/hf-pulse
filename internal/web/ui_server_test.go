@@ -177,6 +177,21 @@ func TestHTMXRadarPagesAndPartials(t *testing.T) {
 			path:     "/ui/components/solar-history?days=4015&forecast_days=90",
 			contains: []string{"Sunspot Number (SSN)", "holt-bartels27-v1", "Import CSV", "11y Cycle", "Min", "Avg", "Peak"},
 		},
+		{
+			name:     "Japanese SSR Dashboard (?lang=ja)",
+			path:     "/?lang=ja",
+			contains: []string{`<html lang="ja">`, "HF 短波伝播予測", "表示レイヤー", "HF 放送局・ビーコン", "24時間 伝播チャート", "太陽黒点(SSN)履歴"},
+		},
+		{
+			name:     "Japanese Solar History Partial (?lang=ja)",
+			path:     "/ui/components/solar-history?lang=ja&days=4015&forecast_days=90",
+			contains: []string{"太陽黒点数 (SSN)", "11年周期", "CSV 取込"},
+		},
+		{
+			name:     "Japanese Band Strip Partial (?lang=ja)",
+			path:     "/ui/components/band-strip?lang=ja&window=15m",
+			contains: []string{"ライブ HF バンド活動", "日本 HF 短波放送スケジュール", "EiBi / CSV 取込"},
+		},
 	}
 
 	for _, tc := range cases {
@@ -195,6 +210,22 @@ func TestHTMXRadarPagesAndPartials(t *testing.T) {
 			}
 		})
 	}
+
+	// Verify Accept-Language: ja-JP auto-detection works without ?lang= query.
+	t.Run("Accept-Language Japanese Auto Detection", func(t *testing.T) {
+		t.Parallel()
+		req, err := http.NewRequestWithContext(context.Background(), http.MethodGet, ts.URL+"/", nil)
+		require.NoError(t, err)
+		req.Header.Set("Accept-Language", "ja-JP,ja;q=0.9,en;q=0.8")
+		resp, err := client.Do(req)
+		require.NoError(t, err)
+		defer func() { _ = resp.Body.Close() }()
+		assert.Equal(t, http.StatusOK, resp.StatusCode)
+		body, err := io.ReadAll(resp.Body)
+		require.NoError(t, err)
+		assert.Contains(t, string(body), `<html lang="ja">`)
+		assert.Contains(t, string(body), "表示レイヤー")
+	})
 }
 
 func TestExportStaticSiteSSG(t *testing.T) {

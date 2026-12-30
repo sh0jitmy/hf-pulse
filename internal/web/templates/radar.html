@@ -18,7 +18,7 @@
           <option value="vertical">Vertical</option>
           <option value="efhw">EFHW</option>
         </select>
-        <button type="submit" class="primary">Predict 24h</button>
+        <button type="submit" class="primary">{{t .Lang "predict_24h"}}</button>
       </form>
 
       <form class="inline-form"
@@ -26,9 +26,9 @@
             hx-target="#drawerContent"
             hx-swap="innerHTML">
         <input type="hidden" id="searchWindowInput" name="window" value="15m" />
-        <input id="searchInput" name="q" type="text" placeholder="Callsign / Grid / kHz" size="18" autocomplete="off" />
+        <input id="searchInput" name="q" type="text" placeholder="{{t .Lang "search_placeholder"}}" size="18" autocomplete="off" />
         <select id="bandSelect" name="band" aria-label="HF Band">
-          <option value="">All Bands</option>
+          <option value="">{{t .Lang "all_bands"}}</option>
           <option value="80m">80m</option>
           <option value="60m">60m</option>
           <option value="40m">40m</option>
@@ -40,21 +40,25 @@
           <option value="10m">10m</option>
         </select>
         <select id="modeSelect" name="mode" aria-label="Mode">
-          <option value="">All Modes</option>
+          <option value="">{{t .Lang "all_modes"}}</option>
           <option value="FT8">FT8</option>
           <option value="CW">CW</option>
           <option value="WSPR">WSPR</option>
           <option value="SSB">SSB</option>
         </select>
-        <button type="submit">Search</button>
+        <button type="submit">{{t .Lang "search_btn"}}</button>
       </form>
     </div>
 
     <div class="topbar-group">
+      <select id="langSelect" title="Language / 言語" aria-label="Language">
+        <option value="en"{{if ne .Lang "ja"}} selected{{end}}>EN</option>
+        <option value="ja"{{if eq .Lang "ja"}} selected{{end}}>日本語</option>
+      </select>
       <select id="basemapSelect" title="Map Style" aria-label="Map Style">
-        <option value="dark" selected>Dark Vector (Natural Earth)</option>
-        <option value="light">Light Vector (Natural Earth)</option>
-        {{if .TileURL}}<option value="custom">Custom Tile Layer</option>{{end}}
+        <option value="dark" selected>{{t .Lang "map_dark"}}</option>
+        <option value="light">{{t .Lang "map_light"}}</option>
+        {{if .TileURL}}<option value="custom">{{t .Lang "map_custom"}}</option>{{end}}
       </select>
       <div class="wx-strip"
            id="spaceWeatherBar"
@@ -70,28 +74,29 @@
 
   <main class="map-stage">
     <div id="radarMap"
+         data-lang="{{if .Lang}}{{.Lang}}{{else}}en{{end}}"
          data-static-prefix="{{.StaticPrefix}}"
          data-tile-url="{{.TileURL}}"
          data-tile-attribution="{{.TileAttribution}}"
          aria-label="Interactive HF Propagation Map"></div>
 
     <aside class="layers-overlay" aria-label="Map Layers">
-      <div class="layers-title">Layers</div>
-      <label><input type="checkbox" id="layerZones" checked /> HF Concentric Zones</label>
-      <label><input type="checkbox" id="layerBeacons" checked /> HF Broadcasts &amp; Beacons</label>
-      <label><input type="checkbox" id="layerLinks" checked /> Observed Links (↔)</label>
-      <label><input type="checkbox" id="layerHalos" checked /> Reception Density</label>
-      <label><input type="checkbox" id="layerTerminator" checked /> Solar Greyline</label>
-      <label><input type="checkbox" id="layerGrid" checked /> Maidenhead Grid</label>
-      <label><input type="checkbox" id="layerNodes" checked /> SDR / WebSDR Nodes</label>
-      <label><input type="checkbox" id="layerLocal" checked /> Local RF Presence</label>
+      <div class="layers-title">{{t .Lang "layers_title"}}</div>
+      <label><input type="checkbox" id="layerZones" checked /> {{t .Lang "layer_zones"}}</label>
+      <label><input type="checkbox" id="layerBeacons" checked /> {{t .Lang "layer_beacons"}}</label>
+      <label><input type="checkbox" id="layerLinks" checked /> {{t .Lang "layer_links"}}</label>
+      <label><input type="checkbox" id="layerHalos" checked /> {{t .Lang "layer_halos"}}</label>
+      <label><input type="checkbox" id="layerTerminator" checked /> {{t .Lang "layer_terminator"}}</label>
+      <label><input type="checkbox" id="layerGrid" checked /> {{t .Lang "layer_grid"}}</label>
+      <label><input type="checkbox" id="layerNodes" checked /> {{t .Lang "layer_nodes"}}</label>
+      <label><input type="checkbox" id="layerLocal" checked /> {{t .Lang "layer_local"}}</label>
       <div class="window-pills" id="windowBar">
         <button type="button" data-window="5m">5m</button>
         <button type="button" data-window="15m" class="active">15m</button>
         <button type="button" data-window="60m">60m</button>
         <button type="button" data-window="24h">24h</button>
       </div>
-      <div class="muted-note">v{{.Version}} · Drag QTH/DX pins</div>
+      <div class="muted-note">v{{.Version}} · {{t .Lang "drag_pins_hint"}}</div>
     </aside>
 
     <div class="degraded-corner{{if not .InitialDegraded}} hidden{{end}}" id="degradedBanner">
@@ -101,22 +106,22 @@
 
     <section class="drawer" id="detailDrawer" aria-label="Detail Drawer">
       <div class="drawer-header">
-        <h3>Signal &amp; Node Inspector</h3>
-        <button type="button" onclick="document.getElementById('detailDrawer').classList.remove('open')">Close</button>
+        <h3>{{t .Lang "inspector_title"}}</h3>
+        <button type="button" onclick="document.getElementById('detailDrawer').classList.remove('open')">{{t .Lang "close_btn"}}</button>
       </div>
       <div id="drawerContent">
-        <p class="muted-note">Click any HF reception link or SDR/WebSDR receiver on the map, or search by callsign/frequency.</p>
+        <p class="muted-note">{{t .Lang "inspector_empty"}}</p>
       </div>
     </section>
   </main>
 
   <section class="workbench-dock" id="workbenchDock" aria-label="HF Propagation &amp; Band Activity Workbench">
     <div class="dock-tabs">
-      <button type="button" class="dock-tab active" data-tab="voacap">24h Propagation Chart (Band × UTC)</button>
-      <button type="button" class="dock-tab" data-tab="websdr">HF Band Activity &amp; SDR Receivers</button>
-      <button type="button" class="dock-tab" data-tab="solar">Solar History &amp; SSN Forecast</button>
-      <span class="dock-hint">HF skywave is omnidirectional/concentric (Ground → Skip → 1-hop/2-hop).</span>
-      <button type="button" id="toggleDockBtn" class="dock-collapse">Minimize</button>
+      <button type="button" class="dock-tab active" data-tab="voacap">{{t .Lang "tab_voacap"}}</button>
+      <button type="button" class="dock-tab" data-tab="websdr">{{t .Lang "tab_websdr"}}</button>
+      <button type="button" class="dock-tab" data-tab="solar">{{t .Lang "tab_solar"}}</button>
+      <span class="dock-hint">{{t .Lang "dock_hint"}}</span>
+      <button type="button" id="toggleDockBtn" class="dock-collapse">{{t .Lang "minimize_btn"}}</button>
     </div>
 
     <div class="dock-panel active" id="dockVoacap">
@@ -124,7 +129,7 @@
            hx-get="/ui/components/voacap-matrix?tx_grid=PM95&rx_grid=CM87&power_w=100&antenna=yagi&metric=rel&mode=SSB"
            hx-trigger="load"
            hx-swap="innerHTML">
-        <p class="muted-note">Loading 24-hour propagation chart...</p>
+        <p class="muted-note">{{t .Lang "loading_voacap"}}</p>
       </div>
     </div>
 
@@ -133,7 +138,7 @@
            hx-get="/ui/components/band-strip?window=15m"
            hx-trigger="load, every 30s"
            hx-swap="innerHTML">
-        <p class="muted-note">Loading HF band activity &amp; SDR receiver directory...</p>
+        <p class="muted-note">{{t .Lang "loading_websdr"}}</p>
       </div>
     </div>
 
@@ -142,7 +147,7 @@
            hx-get="/ui/components/solar-history?days=4015&forecast_days=90"
            hx-trigger="load"
            hx-swap="innerHTML">
-        <p class="muted-note">Loading 11-year Solar Cycle SSN/SFI history and forecast...</p>
+        <p class="muted-note">{{t .Lang "loading_solar"}}</p>
       </div>
     </div>
   </section>

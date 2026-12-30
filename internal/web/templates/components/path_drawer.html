@@ -1,28 +1,28 @@
 {{if not .Found}}
-<p class="muted-note">No active link found for {{.TXGrid}} ↔ {{.RXGrid}} ({{.Band}}) in the {{.Window}} window.</p>
+<p class="muted-note">{{t .Lang "path_not_found"}} ({{.TXGrid}} ↔ {{.RXGrid}} · {{.Band}} · {{.Window}})</p>
 {{else}}
-<div class="section-title">Observed HF Propagation Link (Bidirectional)</div>
-<div class="kv"><span>Endpoints</span><strong>{{.Path.TXGrid4}} ↔ {{.Path.RXGrid4}}</strong></div>
-<div class="kv"><span>Band / Modes</span><span>{{.Path.Band}} / {{.ModesText}}</span></div>
-<div class="kv"><span>Source Types</span><span>{{range .Path.SourceTypes}}<span class="badge {{if eq (printf "%s" .) "sdr"}}sdr{{end}}">{{.}}</span> {{end}}</span></div>
-<div class="kv"><span>Observed At</span><span>{{.ObservedAtText}}</span></div>
-<div class="kv"><span>Observation Age</span><span>{{.Path.SpotAgeSec}}s</span></div>
-<div class="kv"><span>SNR (min / max / latest)</span><span>{{printf "%.1f" .Path.MinSNR}} / {{printf "%.1f" .Path.MaxSNR}} / {{printf "%.1f" .Path.LatestSNR}} dB</span></div>
-<div class="kv"><span>Report Count</span><span>{{.Path.Count}}</span></div>
+<div class="section-title">{{t .Lang "path_observed_title"}}</div>
+<div class="kv"><span>{{t .Lang "path_endpoints"}}</span><strong>{{.Path.TXGrid4}} ↔ {{.Path.RXGrid4}}</strong></div>
+<div class="kv"><span>{{t .Lang "path_band_modes"}}</span><span>{{.Path.Band}} / {{.ModesText}}</span></div>
+<div class="kv"><span>{{t .Lang "path_source_types"}}</span><span>{{range .Path.SourceTypes}}<span class="badge {{if eq (printf "%s" .) "sdr"}}sdr{{end}}">{{.}}</span> {{end}}</span></div>
+<div class="kv"><span>{{t .Lang "path_observed_at"}}</span><span>{{.ObservedAtText}}</span></div>
+<div class="kv"><span>{{t .Lang "path_obs_age"}}</span><span>{{.Path.SpotAgeSec}}s</span></div>
+<div class="kv"><span>{{t .Lang "path_snr_stats"}}</span><span>{{printf "%.1f" .Path.MinSNR}} / {{printf "%.1f" .Path.MaxSNR}} / {{printf "%.1f" .Path.LatestSNR}} dB</span></div>
+<div class="kv"><span>{{t .Lang "path_report_count"}}</span><span>{{.Path.Count}}</span></div>
 {{if .Path.SampleTXCallsign}}
-<div class="kv"><span>Reported Stations</span><span>{{.Path.SampleTXCallsign}} / {{.Path.SampleRXCallsign}}</span></div>
+<div class="kv"><span>{{t .Lang "path_stations"}}</span><span>{{.Path.SampleTXCallsign}} / {{.Path.SampleRXCallsign}}</span></div>
 {{end}}
 
 {{if .Path.Estimate}}
-<div class="section-title">Model Estimate Comparison (source_type=model)</div>
-<div class="kv"><span>Estimated SNR</span><span>{{printf "%.1f" .Path.Estimate.SNR}} dB</span></div>
-<div class="kv"><span>Estimated MUF</span><span>{{printf "%.1f" .Path.Estimate.MUF}} MHz</span></div>
-<div class="kv"><span>Confidence</span><span>{{printf "%.0f" .ConfidencePct}}%</span></div>
-<div class="kv"><span>Model Version</span><span class="badge model">{{.Path.Estimate.ModelVersion}}</span></div>
+<div class="section-title">{{t .Lang "path_model_title"}}</div>
+<div class="kv"><span>{{t .Lang "path_est_snr"}}</span><span>{{printf "%.1f" .Path.Estimate.SNR}} dB</span></div>
+<div class="kv"><span>{{t .Lang "path_est_muf"}}</span><span>{{printf "%.1f" .Path.Estimate.MUF}} MHz</span></div>
+<div class="kv"><span>{{t .Lang "path_confidence"}}</span><span>{{printf "%.0f" .ConfidencePct}}%</span></div>
+<div class="kv"><span>{{t .Lang "path_model_ver"}}</span><span class="badge model">{{.Path.Estimate.ModelVersion}}</span></div>
 {{end}}
 
 {{if .Path.WebSDRRefURL}}
-<div class="section-title">WebSDR Reference (Opt-in)</div>
-<p><a href="{{.Path.WebSDRRefURL}}" target="_blank" rel="noopener noreferrer">Listen on WebSDR Receiver ↗</a></p>
+<div class="section-title">{{t .Lang "path_websdr_title"}}</div>
+<p><a href="{{.Path.WebSDRRefURL}}" target="_blank" rel="noopener noreferrer">{{t .Lang "path_websdr_listen"}}</a></p>
 {{end}}
 {{end}}
