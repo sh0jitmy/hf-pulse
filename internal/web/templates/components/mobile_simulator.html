@@ -1,0 +1,135 @@
+<div class="websdr-grid">
+  <div>
+    <div class="section-title" style="margin-top:0;">{{t .Lang "mobile_sim_title"}}</div>
+    <form class="inline-form" id="mobileSimForm"
+          style="display:grid;grid-template-columns:repeat(auto-fit,minmax(125px,1fr));gap:6px;margin-bottom:8px;"
+          hx-get="/ui/components/mobile-sim"
+          hx-target="#dockMobileBody"
+          hx-swap="innerHTML">
+      <label class="field-label" style="flex-direction:column;align-items:flex-start;">
+        <span>{{t .Lang "mobile_callsign"}}</span>
+        <input name="callsign" value="{{.Callsign}}" size="10" style="width:100%;" />
+      </label>
+      <label class="field-label" style="flex-direction:column;align-items:flex-start;">
+        <span>{{t .Lang "mobile_tx_grid"}}</span>
+        <input name="tx_grid" value="{{.TXGrid}}" size="6" maxlength="6" style="width:100%;" />
+      </label>
+      <label class="field-label" style="flex-direction:column;align-items:flex-start;">
+        <span>{{t .Lang "mobile_rx_grid"}}</span>
+        <input name="rx_grid" value="{{.RXGrid}}" size="6" maxlength="6" style="width:100%;" />
+      </label>
+      <label class="field-label" style="flex-direction:column;align-items:flex-start;">
+        <span>{{t .Lang "mobile_freq_khz"}}</span>
+        <input name="freq_khz" type="number" step="0.5" min="1500" max="30000" value="{{printf "%.1f" .FreqKHz}}" style="width:100%;" />
+      </label>
+      <label class="field-label" style="flex-direction:column;align-items:flex-start;">
+        <span>{{t .Lang "mobile_power_w"}}</span>
+        <input name="power_w" type="number" step="5" min="1" max="1500" value="{{printf "%.0f" .PowerW}}" style="width:100%;" />
+      </label>
+      <label class="field-label" style="flex-direction:column;align-items:flex-start;">
+        <span>{{t .Lang "mobile_antenna"}}</span>
+        <select name="antenna" style="width:100%;">
+          <option value="whip"{{if eq .Antenna "whip"}} selected{{end}}>Whip (Mobile)</option>
+          <option value="vertical"{{if eq .Antenna "vertical"}} selected{{end}}>Vertical</option>
+          <option value="dipole"{{if eq .Antenna "dipole"}} selected{{end}}>Dipole</option>
+          <option value="inverted_v"{{if eq .Antenna "inverted_v"}} selected{{end}}>Inverted-V</option>
+          <option value="efhw"{{if eq .Antenna "efhw"}} selected{{end}}>EFHW</option>
+          <option value="loop"{{if eq .Antenna "loop"}} selected{{end}}>Mag Loop</option>
+          <option value="yagi"{{if eq .Antenna "yagi"}} selected{{end}}>Yagi</option>
+        </select>
+      </label>
+      <label class="field-label" style="flex-direction:column;align-items:flex-start;">
+        <span>{{t .Lang "mobile_height_m"}}</span>
+        <input name="antenna_height_m" type="number" step="0.5" min="0.5" max="60" value="{{printf "%.1f" .AntennaHeightM}}" style="width:100%;" />
+      </label>
+      <label class="field-label" style="flex-direction:column;align-items:flex-start;">
+        <span>{{t .Lang "mobile_atten_db"}}</span>
+        <input name="attenuation_db" type="number" step="0.5" min="0" max="40" value="{{printf "%.1f" .AttenuationDB}}" style="width:100%;" />
+      </label>
+      <label class="field-label" style="flex-direction:column;align-items:flex-start;">
+        <span>{{t .Lang "mobile_bw_mode"}}</span>
+        <select name="mode" style="width:100%;">
+          <option value="HFIP6"{{if eq .Mode "HFIP6"}} selected{{end}}>HF-IP 6 kHz</option>
+          <option value="HFIP12"{{if eq .Mode "HFIP12"}} selected{{end}}>HF-IP 12 kHz</option>
+          <option value="HFIP24"{{if eq .Mode "HFIP24"}} selected{{end}}>HF-IP 24 kHz</option>
+          <option value="HFIP48"{{if eq .Mode "HFIP48"}} selected{{end}}>HF-IP 48 kHz</option>
+          <option value="SSB"{{if eq .Mode "SSB"}} selected{{end}}>SSB (2.4 kHz)</option>
+          <option value="CW"{{if eq .Mode "CW"}} selected{{end}}>CW (500 Hz)</option>
+          <option value="FT8"{{if eq .Mode "FT8"}} selected{{end}}>FT8 (2.5 kHz)</option>
+          <option value="AM"{{if eq .Mode "AM"}} selected{{end}}>AM (6.0 kHz)</option>
+        </select>
+      </label>
+      <div style="display:flex;align-items:flex-end;gap:6px;">
+        <button type="submit" class="primary" style="width:100%;">{{t .Lang "mobile_run_sim"}}</button>
+      </div>
+      <div style="display:flex;align-items:flex-end;gap:6px;">
+        <button type="button" style="width:100%;" onclick="window.hfPulseSaveMobile && window.hfPulseSaveMobile(this.form)">{{t .Lang "mobile_save_map"}}</button>
+      </div>
+    </form>
+    <div id="mobileSaveStatus" class="muted-note" style="margin-bottom:6px;"></div>
+
+    {{if .ErrorMsg}}
+    <p class="badge bad">{{.ErrorMsg}}</p>
+    {{else if .Result}}
+    {{if .Result.OptimalBand}}
+    <div style="background:rgba(16,185,129,0.12);border:1px solid rgba(16,185,129,0.45);border-radius:8px;padding:8px 10px;margin-bottom:6px;font-size:12px;">
+      <strong style="color:#34d399;">★ {{t .Lang "mobile_optimal_band"}}: {{.Result.OptimalBand.Band}} ({{printf "%.1f" .Result.OptimalBand.FreqMHz}} MHz)</strong>
+      · REL <strong>{{.Result.OptimalBand.ReliabilityPct}}%</strong>
+      · S/N <strong>{{printf "%.1f" .Result.OptimalBand.SNR}} dB</strong>
+      · C/N <strong>{{printf "%.1f" .Result.OptimalBand.CNdB}} dB</strong>
+      · <strong>{{.Result.OptimalBand.SMeter}}</strong>
+      {{if gt .Result.OptimalBand.EstThroughputKbps 0.0}}· HF-IP <strong>~{{printf "%.1f" .Result.OptimalBand.EstThroughputKbps}} kbps</strong>{{end}}
+      <div class="muted-note" style="margin-top:2px;">{{.Result.OptimalBand.Reason}} · {{printf "%.0f" .Result.DistanceKM}} km · BW {{printf "%.1f" (div1000 .Result.BandwidthHz)}} kHz · H={{printf "%.1f" .Result.AntennaHeightM}}m · Atten={{printf "%.1f" .Result.AttenuationDB}} dB</div>
+    </div>
+    {{end}}
+    {{if .Result.CustomFreqEval}}
+    <div style="background:rgba(56,189,248,0.10);border:1px solid rgba(56,189,248,0.35);border-radius:8px;padding:6px 10px;font-size:11px;">
+      <strong>{{t .Lang "mobile_custom_freq"}}: {{printf "%.1f" .FreqKHz}} kHz ({{.Result.CustomFreqEval.Band}})</strong>
+      · REL <strong>{{.Result.CustomFreqEval.ReliabilityPct}}%</strong>
+      · S/N <strong>{{printf "%.1f" .Result.CustomFreqEval.SNR}} dB</strong>
+      · E <strong>{{printf "%.1f" .Result.CustomFreqEval.FieldStrengthDBuVm}} dBµV/m</strong>
+      · <strong>{{.Result.CustomFreqEval.SMeter}}</strong>
+      · {{if .Result.CustomFreqEval.Open}}<span class="badge good">OPEN</span>{{else}}<span class="badge warn">CLOSED</span>{{end}}
+    </div>
+    {{end}}
+    {{end}}
+  </div>
+
+  <div>
+    <div class="section-title" style="margin-top:0;">{{t .Lang "mobile_band_table_title"}}</div>
+    {{if .Result}}
+    <table class="band-table">
+      <thead>
+        <tr>
+          <th>{{t .Lang "col_band"}}</th>
+          <th>MHz</th>
+          <th>REL</th>
+          <th>S/N</th>
+          <th>C/N</th>
+          <th>E (dBµV/m)</th>
+          <th>S-Meter</th>
+          <th>H Δ</th>
+          <th>kbps</th>
+          <th>{{t .Lang "col_state"}}</th>
+        </tr>
+      </thead>
+      <tbody>
+      {{range .Result.Bands}}
+        <tr{{if and $.Result.OptimalBand (eq .Band $.Result.OptimalBand.Band)}} style="background:rgba(16,185,129,0.16);"{{end}}>
+          <td><strong>{{.Band}}</strong>{{if and $.Result.OptimalBand (eq .Band $.Result.OptimalBand.Band)}} ★{{end}}</td>
+          <td>{{printf "%.1f" .FreqMHz}}</td>
+          <td>{{.ReliabilityPct}}%</td>
+          <td>{{printf "%.1f" .SNR}}</td>
+          <td>{{printf "%.1f" .CNdB}}</td>
+          <td>{{printf "%.1f" .FieldStrengthDBuVm}}</td>
+          <td>{{.SMeter}}</td>
+          <td>{{printf "%+.1f" .HeightGainDB}}</td>
+          <td>{{if gt .EstThroughputKbps 0.0}}{{printf "%.1f" .EstThroughputKbps}}{{else}}-{{end}}</td>
+          <td><span class="badge {{if .Open}}good{{else}}warn{{end}}">{{if .Open}}OPEN{{else}}CLOSED{{end}}</span></td>
+        </tr>
+      {{end}}
+      </tbody>
+    </table>
+    {{end}}
+  </div>
+</div>

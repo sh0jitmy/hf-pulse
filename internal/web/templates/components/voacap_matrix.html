@@ -2,7 +2,7 @@
 <p class="badge bad">{{.ErrorMsg}}</p>
 {{else if .Matrix}}
 <div class="voacap-meta">
-  <span><strong>{{.Matrix.TXGrid}} ↔ {{.Matrix.RXGrid}}</strong> · {{printf "%.0f" .Matrix.DistanceKM}} km · Az {{printf "%.0f" .Matrix.BearingDeg}}° · SFI <strong>{{printf "%.0f" .Matrix.SpaceWeather.SFI}}</strong> · Kp <strong>{{printf "%.1f" .Matrix.SpaceWeather.KIndex}}</strong></span>
+  <span><strong>{{.Matrix.TXGrid}} ↔ {{.Matrix.RXGrid}}</strong> · {{printf "%.0f" .Matrix.DistanceKM}} km · Az {{printf "%.0f" .Matrix.BearingDeg}}° · SFI <strong>{{printf "%.0f" .Matrix.SpaceWeather.SFI}}</strong> · Kp <strong>{{printf "%.1f" .Matrix.SpaceWeather.KIndex}}</strong>{{if .Matrix.OptimalNow}} · <span class="badge good">★ {{t .Lang "optimal_now"}}: {{.Matrix.OptimalNow.Band}} ({{.Matrix.OptimalNow.ReliabilityPct}}%)</span>{{end}}{{if .Matrix.BestBand24h}} · <span class="badge">{{t .Lang "best_24h"}}: {{.Matrix.BestBand24h}} @ {{printf "%02d" .Matrix.BestHour24h}}Z</span>{{end}}</span>
   <form class="inline-form"
         hx-get="/ui/components/voacap-matrix"
         hx-target="#dockVoacapBody"
@@ -23,6 +23,10 @@
       <option value="CW"{{if eq .Mode "CW"}} selected{{end}}>CW (500 Hz)</option>
       <option value="FT8"{{if eq .Mode "FT8"}} selected{{end}}>FT8 (2.5 kHz)</option>
       <option value="AM"{{if eq .Mode "AM"}} selected{{end}}>AM (6.0 kHz)</option>
+      <option value="HFIP6"{{if eq .Mode "HFIP6"}} selected{{end}}>HF-IP 6 kHz</option>
+      <option value="HFIP12"{{if eq .Mode "HFIP12"}} selected{{end}}>HF-IP 12 kHz</option>
+      <option value="HFIP24"{{if eq .Mode "HFIP24"}} selected{{end}}>HF-IP 24 kHz</option>
+      <option value="HFIP48"{{if eq .Mode "HFIP48"}} selected{{end}}>HF-IP 48 kHz</option>
     </select>
   </form>
   <span class="legend">

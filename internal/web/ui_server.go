@@ -88,8 +88,9 @@ type PageData struct {
 // NewUIServer compiles embedded templates and constructs a UIServer.
 func NewUIServer(deps Dependencies) (*UIServer, error) {
 	funcMap := template.FuncMap{
-		"mul100": func(v float64) float64 { return v * percentageScale },
-		"t":      Translate,
+		"mul100":  func(v float64) float64 { return v * percentageScale },
+		"div1000": func(v float64) float64 { return v / 1000.0 },
+		"t":       Translate,
 	}
 
 	pageTmpl, err := template.New("layout").Funcs(funcMap).ParseFS(
@@ -110,6 +111,7 @@ func NewUIServer(deps Dependencies) (*UIServer, error) {
 		"voacap_matrix.html",
 		"band_strip.html",
 		"solar_history.html",
+		"mobile_simulator.html",
 	}
 	partTmpls := make(map[string]*template.Template, len(partNames))
 	for _, name := range partNames {
@@ -150,6 +152,7 @@ func (s *UIServer) registerRoutes() {
 	s.mux.HandleFunc("GET /ui/components/voacap-matrix", s.handleVOACAPMatrix)
 	s.mux.HandleFunc("GET /ui/components/band-strip", s.handleBandStrip)
 	s.mux.HandleFunc("GET /ui/components/solar-history", s.handleSolarHistory)
+	s.mux.HandleFunc("GET /ui/components/mobile-sim", s.handleMobileSimulator)
 	s.mux.HandleFunc("POST /ui/actions/import-solar-csv", s.handleImportSolarCSV)
 }
 
@@ -524,6 +527,89 @@ func (s *UIServer) handleImportSolarCSV(w http.ResponseWriter, r *http.Request) 
 	s.renderSolarHistoryView(w, r, fmt.Sprintf("Imported %d solar history records and updated forecast.", imported), "")
 }
 
+func (s *UIServer) handleMobileSimulator(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	callsign := strings.ToUpper(strings.TrimSpace(q.Get("callsign")))
+	if callsign == "" {
+		callsign = "JA1MOB/M"
+	}
+	txGrid := strings.ToUpper(strings.TrimSpace(q.Get("tx_grid")))
+	if txGrid == "" {
+		txGrid = defaultPredictTX
+	}
+	rxGrid := strings.ToUpper(strings.TrimSpace(q.Get("rx_grid")))
+	if rxGrid == "" {
+		rxGrid = "PM74"
+	}
+	freqKHz := 7074.0
+	if raw := strings.TrimSpace(q.Get("freq_khz")); raw != "" {
+		if v, err := strconv.ParseFloat(raw, 64); err == nil && v > 0 {
+			freqKHz = v
+		}
+	}
+	powerW := 50.0
+	if raw := strings.TrimSpace(q.Get("power_w")); raw != "" {
+		if v, err := strconv.ParseFloat(raw, 64); err == nil && v > 0 {
+			powerW = v
+		}
+	}
+	antenna := strings.TrimSpace(q.Get("antenna"))
+	if antenna == "" {
+		antenna = "whip"
+	}
+	heightM := 2.5
+	if raw := strings.TrimSpace(q.Get("antenna_height_m")); raw != "" {
+		if v, err := strconv.ParseFloat(raw, 64); err == nil && v > 0 {
+			heightM = v
+		}
+	}
+	attenDB := 3.0
+	if raw := strings.TrimSpace(q.Get("attenuation_db")); raw != "" {
+		if v, err := strconv.ParseFloat(raw, 64); err == nil && v >= 0 {
+			attenDB = v
+		}
+	}
+	mode := strings.ToUpper(strings.TrimSpace(q.Get("mode")))
+	if mode == "" {
+		mode = "HFIP12"
+	}
+
+	data := map[string]any{
+		"Callsign":       callsign,
+		"TXGrid":         txGrid,
+		"RXGrid":         rxGrid,
+		"FreqKHz":        freqKHz,
+		"PowerW":         powerW,
+		"Antenna":        antenna,
+		"AntennaHeightM": heightM,
+		"AttenuationDB":  attenDB,
+		"Mode":           mode,
+	}
+
+	if s.deps.Predict == nil {
+		data["ErrorMsg"] = "prediction service unavailable"
+		s.renderPartial(w, r, "mobile_simulator.html", data)
+		return
+	}
+
+	resp, err := s.deps.Predict.Predict(r.Context(), domain.PredictionRequest{
+		TXGrid:         txGrid,
+		RXGrid:         rxGrid,
+		PowerW:         powerW,
+		Antenna:        antenna,
+		AntennaHeightM: heightM,
+		AttenuationDB:  attenDB,
+		BandwidthHz:    domain.BandwidthForMode(mode),
+		TargetFreqKHz:  freqKHz,
+	})
+	if err != nil {
+		data["ErrorMsg"] = err.Error()
+	} else {
+		data["Result"] = &resp.Prediction
+	}
+	s.renderPartial(w, r, "mobile_simulator.html", data)
+}
+
 func (s *UIServer) renderSolarHistoryView(w http.ResponseWriter, r *http.Request, importMsg, errMsg string) {
 	days := 4015 // Default 11-year Solar Cycle view
 	if raw := strings.TrimSpace(r.URL.Query().Get("days")); raw != "" {
@@ -537,10 +623,11 @@ func (s *UIServer) renderSolarHistoryView(w http.ResponseWriter, r *http.Request
 			forecastDays = v
 		}
 	}
+	algo := domain.NormalizeSolarAlgo(r.URL.Query().Get("algo"))
 
 	var series domain.SolarSeriesResult
 	if s.deps.Predict != nil {
-		if res, _, err := s.deps.Predict.SolarHistoryAndForecast(r.Context(), days, forecastDays); err == nil {
+		if res, _, err := s.deps.Predict.SolarHistoryAndForecastWithAlgo(r.Context(), days, forecastDays, algo); err == nil {
 			series = res
 		}
 	}
@@ -575,6 +662,10 @@ func (s *UIServer) renderSolarHistoryView(w http.ResponseWriter, r *http.Request
 	sampleCSV := "date,sfi,ssn,k_index\n2026-12-01,148,96,2\n2026-12-08,155,105,2\n2026-12-15,164,115,3\n2026-12-22,158,108,2\n2026-12-28,170,122,2"
 	s.renderPartial(w, r, "solar_history.html", map[string]any{
 		"Days":              days,
+		"Algo":              series.Algorithm,
+		"AvailableAlgos":    series.AvailableAlgos,
+		"BacktestMAE":       series.BacktestMAE,
+		"BacktestRMSE":      series.BacktestRMSE,
 		"ModelVersion":      series.ModelVersion,
 		"HistoryCount":      len(series.History),
 		"ForecastCount":     len(series.Forecast),

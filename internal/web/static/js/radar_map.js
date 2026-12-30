@@ -24,6 +24,8 @@
       freqMHz: 'Freq (MHz)',
       minimize: 'Minimize',
       expand: 'Expand',
+      openMobileSim: 'Open in Simulator',
+      mobileSaved: 'Saved mobile station to map:',
       importedPrefix: 'Imported ',
       importedSuffix: ' JP HF broadcast station(s) into map.'
     },
@@ -36,6 +38,8 @@
       freqMHz: '周波数 (MHz)',
       minimize: '最小化',
       expand: '展開',
+      openMobileSim: 'シミュレーターで開く',
+      mobileSaved: '移動局を地図に保存しました:',
       importedPrefix: '日本のHF放送局を ',
       importedSuffix: ' 件取り込み地図に反映しました。'
     }
@@ -88,6 +92,7 @@
   const linkLayer = L.layerGroup().addTo(map);
   const localLayer = L.layerGroup().addTo(map);
   const nodeLayer = L.layerGroup().addTo(map);
+  const mobileLayer = L.layerGroup().addTo(map);
   const qthDxLayer = L.layerGroup().addTo(map);
 
   function shiftGeoJSONCoords(coords, lonShift) {
@@ -407,6 +412,100 @@
     map.closePopup();
   };
 
+  window.hfPulseSaveMobile = async function (form) {
+    if (!form) return;
+    const fd = new FormData(form);
+    const payload = {
+      callsign: String(fd.get('callsign') || '').trim(),
+      grid: String(fd.get('tx_grid') || '').trim(),
+      target_grid: String(fd.get('rx_grid') || '').trim(),
+      freq_khz: Number(fd.get('freq_khz')) || 7074,
+      power_w: Number(fd.get('power_w')) || 50,
+      antenna: String(fd.get('antenna') || 'whip'),
+      antenna_height_m: Number(fd.get('antenna_height_m')) || 2.5,
+      attenuation_db: Number(fd.get('attenuation_db')) || 0,
+      mode: String(fd.get('mode') || 'HFIP12')
+    };
+    const statusEl = document.getElementById('mobileSaveStatus');
+    try {
+      const res = await fetch('/v1/mobiles', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload)
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        if (statusEl) statusEl.textContent = 'Error: ' + (data.error || res.status);
+        return;
+      }
+      if (statusEl) statusEl.textContent = `${msg.mobileSaved} ${data.callsign} (${data.grid})`;
+      loadMobileStations();
+    } catch (err) {
+      if (statusEl) statusEl.textContent = 'Save failed: ' + err.message;
+    }
+  };
+
+  window.hfPulseOpenMobileSim = function (qs) {
+    const mobileTab = document.querySelector('.dock-tab[data-tab="mobile"]');
+    if (mobileTab) mobileTab.click();
+    if (window.htmx) {
+      window.htmx.ajax('GET', `/ui/components/mobile-sim?${qs}`, {
+        target: '#dockMobileBody',
+        swap: 'innerHTML'
+      });
+    }
+    map.closePopup();
+  };
+
+  async function loadMobileStations() {
+    mobileLayer.clearLayers();
+    if (!isChecked('layerMobiles')) return;
+    try {
+      const res = await fetch('/v1/mobiles');
+      if (!res.ok) return;
+      const data = await res.json();
+      const mobiles = data.mobiles || [];
+      for (const m of mobiles) {
+        const qs = new URLSearchParams({
+          callsign: m.callsign || '',
+          tx_grid: m.grid || 'PM95',
+          rx_grid: m.target_grid || 'PM74',
+          freq_khz: String(m.freq_khz || 7074),
+          power_w: String(m.power_w || 50),
+          antenna: m.antenna || 'whip',
+          antenna_height_m: String(m.antenna_height_m || 2.5),
+          attenuation_db: String(m.attenuation_db || 0),
+          mode: m.mode || 'HFIP12'
+        }).toString();
+
+        const popupHTML = `
+          <div style="font-size:12px;line-height:1.45;min-width:210px;">
+            <strong>🚗 ${m.callsign}</strong> ${m.name ? '— ' + m.name : ''}<br/>
+            <span>Grid <code>${m.grid}</code> → <code>${m.target_grid || 'PM95'}</code> · ${m.power_w}W · ${m.antenna} (${m.antenna_height_m}m)</span><br/>
+            <span style="color:#64748b;">${m.freq_khz} kHz · ${m.mode} · Atten ${m.attenuation_db} dB</span><br/>
+            <div style="margin-top:6px;">
+              <button type="button" onclick="window.hfPulseOpenMobileSim('${qs}')" style="background:#22c55e;color:#04101d;border:none;border-radius:4px;padding:3px 7px;font-weight:700;cursor:pointer;">${msg.openMobileSim}</button>
+            </div>
+          </div>`;
+
+        for (const lonShift of [0, 360]) {
+          L.circleMarker([m.lat, m.lon + lonShift], {
+            radius: 6.5,
+            color: '#ffffff',
+            weight: 1.6,
+            fillColor: '#22c55e',
+            fillOpacity: 0.95
+          })
+            .bindTooltip(`${m.callsign} (${m.grid}) · ${m.power_w}W ${m.antenna} · ${m.mode}`)
+            .bindPopup(popupHTML)
+            .addTo(mobileLayer);
+        }
+      }
+    } catch (_err) {
+      // Ignore transient errors
+    }
+  }
+
   window.hfPulseImportStationsCSV = async function (input) {
     if (!input || !input.files || !input.files.length) return;
     const statusEl = document.getElementById('stationImportStatus');
@@ -686,6 +785,8 @@
   if (zoneToggle) zoneToggle.addEventListener('change', refreshConcentricZones);
   const beaconToggle = document.getElementById('layerBeacons');
   if (beaconToggle) beaconToggle.addEventListener('change', loadReferenceStations);
+  const mobileToggle = document.getElementById('layerMobiles');
+  if (mobileToggle) mobileToggle.addEventListener('change', loadMobileStations);
   const termToggle = document.getElementById('layerTerminator');
   if (termToggle) termToggle.addEventListener('change', renderTerminator);
   const gridToggle = document.getElementById('layerGrid');
@@ -697,7 +798,7 @@
       document.querySelectorAll('.dock-tab').forEach((t) => t.classList.remove('active'));
       document.querySelectorAll('.dock-panel').forEach((p) => p.classList.remove('active'));
       tab.classList.add('active');
-      const tabMap = { voacap: 'dockVoacap', websdr: 'dockWebsdr', solar: 'dockSolar' };
+      const tabMap = { voacap: 'dockVoacap', mobile: 'dockMobile', websdr: 'dockWebsdr', solar: 'dockSolar' };
       const targetId = tabMap[tab.dataset.tab] || 'dockVoacap';
       const panel = document.getElementById(targetId);
       if (panel) panel.classList.add('active');
@@ -738,6 +839,7 @@
   renderQTHDXPins();
   refreshConcentricZones();
   loadReferenceStations();
+  loadMobileStations();
   refreshMapData();
   if (!isSnapshot) {
     setInterval(refreshMapData, 30000);

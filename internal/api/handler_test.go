@@ -265,6 +265,56 @@ func TestAPIEndpointsAndAcceptanceCriteria(t *testing.T) {
 	_ = res.Body.Close()
 	assert.Equal(t, 6, stResp.Count)
 
+	// 11. Verify Mobile Station CRUD (/v1/mobiles) & HF-IP mobile prediction & ML solar algo.
+	res, err = client.Get(ts.URL + "/v1/mobiles")
+	require.NoError(t, err)
+	assert.Equal(t, http.StatusOK, res.StatusCode)
+	var mobList struct {
+		Count   int                    `json:"count"`
+		Mobiles []domain.MobileStation `json:"mobiles"`
+	}
+	require.NoError(t, json.NewDecoder(res.Body).Decode(&mobList))
+	_ = res.Body.Close()
+	assert.GreaterOrEqual(t, mobList.Count, 2)
+
+	mobJSON := `{"callsign":"JA3EXP/M","grid":"PM74","target_grid":"PM95","freq_khz":7074,"power_w":50,"antenna":"whip","antenna_height_m":3.0,"attenuation_db":2.5,"mode":"HFIP24"}`
+	res, err = client.Post(ts.URL+"/v1/mobiles", "application/json", bytes.NewBufferString(mobJSON))
+	require.NoError(t, err)
+	assert.Equal(t, http.StatusOK, res.StatusCode)
+	var createdMob domain.MobileStation
+	require.NoError(t, json.NewDecoder(res.Body).Decode(&createdMob))
+	_ = res.Body.Close()
+	assert.Equal(t, "JA3EXP/M", createdMob.Callsign)
+	assert.InDelta(t, 24000.0, createdMob.BandwidthHz, 0.1)
+
+	delReq, err := http.NewRequestWithContext(context.Background(), http.MethodDelete, ts.URL+"/v1/mobiles/"+createdMob.ID, nil)
+	require.NoError(t, err)
+	res, err = client.Do(delReq)
+	require.NoError(t, err)
+	assert.Equal(t, http.StatusOK, res.StatusCode)
+	_ = res.Body.Close()
+
+	res, err = client.Get(ts.URL + "/v1/predict?tx_grid=PM95&rx_grid=PM74&power_w=50&antenna=whip&antenna_height_m=2.5&attenuation_db=3&freq_khz=7074&mode=HFIP48")
+	require.NoError(t, err)
+	assert.Equal(t, http.StatusOK, res.StatusCode)
+	var predResp struct {
+		Prediction domain.PredictionResult `json:"prediction"`
+	}
+	require.NoError(t, json.NewDecoder(res.Body).Decode(&predResp))
+	_ = res.Body.Close()
+	assert.InDelta(t, 48000.0, predResp.Prediction.BandwidthHz, 0.1)
+	assert.NotNil(t, predResp.Prediction.OptimalBand)
+	assert.NotNil(t, predResp.Prediction.CustomFreqEval)
+
+	res, err = client.Get(ts.URL + "/v1/space-weather/history?days=4015&forecast_days=30&algo=ensemble-ml")
+	require.NoError(t, err)
+	assert.Equal(t, http.StatusOK, res.StatusCode)
+	var mlSeries domain.SolarSeriesResult
+	require.NoError(t, json.NewDecoder(res.Body).Decode(&mlSeries))
+	_ = res.Body.Close()
+	assert.Equal(t, domain.SolarAlgoEnsembleML, mlSeries.Algorithm)
+	assert.NotEmpty(t, mlSeries.AvailableAlgos)
+
 	res, err = client.Get(ts.URL + "/metrics")
 	require.NoError(t, err)
 	assert.Equal(t, http.StatusOK, res.StatusCode)

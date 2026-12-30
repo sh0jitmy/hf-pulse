@@ -30,10 +30,24 @@ const (
 	powerLogFactorDB       = 10.0
 
 	// Antenna gain estimates (dBi relative to reference dipole baseline).
-	antennaGainYagiDB     = 6.0
-	antennaGainDipoleDB   = 2.0
-	antennaGainEFHWDB     = 0.5
-	antennaGainVerticalDB = -1.0
+	antennaGainYagiDB      = 6.0
+	antennaGainDipoleDB    = 2.0
+	antennaGainInvertedVDB = 1.5
+	antennaGainEFHWDB      = 0.5
+	antennaGainVerticalDB  = -1.0
+	antennaGainLoopDB      = -1.5
+	antennaGainWhipDB      = -3.5
+
+	// Antenna height & attenuation physical modeling constants.
+	defaultAntennaHeightM = 10.0
+	speedOfLightMPerMHz   = 300.0
+	nvisDistanceMaxKM     = 500.0
+	maxHeightGainBonusDB  = 3.5
+	minHeightGainPenalty  = -6.0
+	maxAttenuationDB      = 40.0
+	hfipModemEfficiency   = 0.45
+	khzPerMHz             = 1000.0
+	bpsPerKbps            = 1000.0
 
 	// Solar zenith and seasonal declination constants.
 	earthAxialTiltDeg   = 23.44
@@ -119,6 +133,10 @@ const (
 	cwBandwidthHz             = 500.0
 	ft8BandwidthHz            = 2500.0
 	amBandwidthHz             = 6000.0
+	hfip6kBandwidthHz         = 6000.0
+	hfip12kBandwidthHz        = 12000.0
+	hfip24kBandwidthHz        = 24000.0
+	hfip48kBandwidthHz        = 48000.0
 	thermalNoiseDBmPerHz      = -174.0
 	hfExternalNoiseRefFreqMHz = 10.0
 	hfExternalNoiseAt10MHzDB  = 38.0 // Quiet residential external noise figure Fa at 10 MHz (dB above kTB)
@@ -146,7 +164,8 @@ const (
 	skipZoneMaxRadiusKM    = 2600.0
 )
 
-// BandwidthForMode returns the nominal receiver passband in Hz for an HF operating mode.
+// BandwidthForMode returns the nominal receiver passband in Hz for an HF operating mode,
+// including wideband HF-IP channels (6 kHz, 12 kHz, 24 kHz, 48 kHz).
 func BandwidthForMode(mode string) float64 {
 	switch strings.ToUpper(strings.TrimSpace(mode)) {
 	case "CW":
@@ -155,6 +174,14 @@ func BandwidthForMode(mode string) float64 {
 		return ft8BandwidthHz
 	case "AM":
 		return amBandwidthHz
+	case "HFIP6", "HFIP-6K", "HF-IP-6K", "6KHZ", "6K":
+		return hfip6kBandwidthHz
+	case "HFIP12", "HFIP-12K", "HF-IP-12K", "12KHZ", "12K":
+		return hfip12kBandwidthHz
+	case "HFIP24", "HFIP-24K", "HF-IP-24K", "24KHZ", "24K":
+		return hfip24kBandwidthHz
+	case "HFIP48", "HFIP-48K", "HF-IP-48K", "48KHZ", "48K":
+		return hfip48kBandwidthHz
 	default:
 		return defaultBandwidthHz
 	}
@@ -251,7 +278,7 @@ func EvaluateConcentricZones(txGrid, band string, powerW float64, sw SpaceWeathe
 	}
 	powerGainDB := powerLogFactorDB * math.Log10(powerW/defaultReferencePowerW)
 	muf, luf := computeMUFAndLUF(sfi, kp, dayFactor, sampleDist)
-	bp := evaluateBand(HFBandSpec{Name: band, CenterMHz: freqMHz}, muf, luf, sampleDist, 1.0, kp, powerGainDB, antennaGainDipoleDB, defaultBandwidthHz, sw.Stale)
+	bp := evaluateBand(HFBandSpec{Name: band, CenterMHz: freqMHz}, muf, luf, sampleDist, 1.0, kp, powerGainDB, antennaGainDipoleDB, defaultAntennaHeightM, 0, defaultBandwidthHz, sw.Stale)
 
 	return ConcentricPropagationZones{
 		TXGrid:            norm,
@@ -293,15 +320,20 @@ type BandHourlyRow struct {
 
 // PropagationMatrix24h is a VOACAP-style 24-hour × HF-band propagation chart.
 type PropagationMatrix24h struct {
-	SourceType   SourceType      `json:"source_type"`
-	ModelVersion string          `json:"model_version"`
-	TXGrid       string          `json:"tx_grid"`
-	RXGrid       string          `json:"rx_grid"`
-	DistanceKM   float64         `json:"distance_km"`
-	BearingDeg   float64         `json:"bearing_deg"`
-	CurrentHour  int             `json:"current_hour_utc"`
-	SpaceWeather SpaceWeather    `json:"space_weather"`
-	Rows         []BandHourlyRow `json:"rows"`
+	SourceType   SourceType          `json:"source_type"`
+	ModelVersion string              `json:"model_version"`
+	TXGrid       string              `json:"tx_grid"`
+	RXGrid       string              `json:"rx_grid"`
+	DistanceKM   float64             `json:"distance_km"`
+	BearingDeg   float64             `json:"bearing_deg"`
+	BandwidthHz  float64             `json:"bandwidth_hz"`
+	CurrentHour  int                 `json:"current_hour_utc"`
+	OptimalNow   *BandRecommendation `json:"optimal_now,omitempty"`
+	BestBand24h  string              `json:"best_band_24h,omitempty"`
+	BestHour24h  int                 `json:"best_hour_24h"`
+	BestRel24h   int                 `json:"best_rel_24h"`
+	SpaceWeather SpaceWeather        `json:"space_weather"`
+	Rows         []BandHourlyRow     `json:"rows"`
 }
 
 // Evaluate24hMatrix computes a VOACAP-style 24-hour × HF-band propagation reliability matrix
@@ -326,6 +358,11 @@ func Evaluate24hMatrix(req PredictionRequest, sw SpaceWeather, modelVersion stri
 	}
 
 	var firstRes PredictionResult
+	var curHourOpt *BandRecommendation
+	bestBand24h := ""
+	bestHour24h := 0
+	bestRel24h := -1
+
 	for h := 0; h < hoursPerDay; h++ {
 		hReq := req
 		hReq.Time = dayStart.Add(time.Duration(h) * time.Hour)
@@ -336,9 +373,17 @@ func Evaluate24hMatrix(req PredictionRequest, sw SpaceWeather, modelVersion stri
 		if h == 0 {
 			firstRes = res
 		}
+		if h == baseDate.Hour() {
+			curHourOpt = res.OptimalBand
+		}
 		for i := range res.Bands {
 			bp := res.Bands[len(res.Bands)-1-i]
-			rel := estimateReliabilityPct(bp)
+			rel := bp.ReliabilityPct
+			if rel > bestRel24h {
+				bestRel24h = rel
+				bestBand24h = bp.Band
+				bestHour24h = h
+			}
 			rows[i].Cells[h] = HourlyCell{
 				HourUTC:            h,
 				ReliabilityPct:     rel,
@@ -360,7 +405,12 @@ func Evaluate24hMatrix(req PredictionRequest, sw SpaceWeather, modelVersion stri
 		RXGrid:       firstRes.RXGrid,
 		DistanceKM:   firstRes.DistanceKM,
 		BearingDeg:   firstRes.BearingDeg,
+		BandwidthHz:  firstRes.BandwidthHz,
 		CurrentHour:  baseDate.Hour(),
+		OptimalNow:   curHourOpt,
+		BestBand24h:  bestBand24h,
+		BestHour24h:  bestHour24h,
+		BestRel24h:   max(0, bestRel24h),
 		SpaceWeather: sw,
 		Rows:         rows,
 	}, nil
@@ -436,24 +486,48 @@ func EvaluatePropagation(req PredictionRequest, sw SpaceWeather, modelVersion st
 	if bwHz <= 0 {
 		bwHz = defaultBandwidthHz
 	}
+	heightM := req.AntennaHeightM
+	if heightM <= 0 {
+		heightM = defaultAntennaHeightM
+	}
+	attenDB := math.Max(0, math.Min(maxAttenuationDB, req.AttenuationDB))
+
 	allBands := AllHFBands()
 	bands := make([]BandPrediction, 0, len(allBands))
 	for _, b := range allBands {
-		bands = append(bands, evaluateBand(b, muf, luf, distKM, hops, kp, powerGainDB, antGainDB, bwHz, sw.Stale))
+		bands = append(bands, evaluateBand(b, muf, luf, distKM, hops, kp, powerGainDB, antGainDB, heightM, attenDB, bwHz, sw.Stale))
 	}
 
+	var customEval *BandPrediction
+	if req.TargetFreqKHz >= minHFFreqKHz && req.TargetFreqKHz <= maxHFFreqKHz {
+		freqMHz := req.TargetFreqKHz / khzPerMHz
+		bName := FreqToBand(req.TargetFreqKHz)
+		if bName == "other" {
+			bName = fmt.Sprintf("%.3fMHz", freqMHz)
+		}
+		ev := evaluateBand(HFBandSpec{Name: bName, CenterMHz: freqMHz}, muf, luf, distKM, hops, kp, powerGainDB, antGainDB, heightM, attenDB, bwHz, sw.Stale)
+		customEval = &ev
+	}
+
+	optimal := selectOptimalBand(bands, muf, luf)
+
 	return PredictionResult{
-		SourceType:   SourceTypeModel,
-		ModelVersion: modelVersion,
-		TXGrid:       txGrid,
-		RXGrid:       rxGrid,
-		DistanceKM:   math.Round(distKM*roundOneDecimal) / roundOneDecimal,
-		BearingDeg:   math.Round(bearing*roundOneDecimal) / roundOneDecimal,
-		MUF:          muf,
-		LUF:          luf,
-		Bands:        bands,
-		SpaceWeather: sw,
-		GeneratedAt:  now.UTC(),
+		SourceType:     SourceTypeModel,
+		ModelVersion:   modelVersion,
+		TXGrid:         txGrid,
+		RXGrid:         rxGrid,
+		DistanceKM:     math.Round(distKM*roundOneDecimal) / roundOneDecimal,
+		BearingDeg:     math.Round(bearing*roundOneDecimal) / roundOneDecimal,
+		BandwidthHz:    bwHz,
+		AntennaHeightM: heightM,
+		AttenuationDB:  attenDB,
+		MUF:            muf,
+		LUF:            luf,
+		OptimalBand:    optimal,
+		CustomFreqEval: customEval,
+		Bands:          bands,
+		SpaceWeather:   sw,
+		GeneratedAt:    now.UTC(),
 	}, nil
 }
 
@@ -471,24 +545,26 @@ func computeMUFAndLUF(sfi, kp, dayFactor, distKM float64) (muf, luf float64) {
 	return muf, luf
 }
 
-func evaluateBand(b HFBandSpec, muf, luf, distKM, hops, kp, powerGainDB, antGainDB, bwHz float64, stale bool) BandPrediction {
+func evaluateBand(b HFBandSpec, muf, luf, distKM, hops, kp, powerGainDB, antGainDB, heightM, attenDB, bwHz float64, stale bool) BandPrediction {
 	f := b.CenterMHz
 	fot := fotMUFRatio * muf
 	open := f >= luf && f <= muf
+	hGainDB := antennaHeightGainDB(heightM, f, distKM)
+	netGainDB := powerGainDB + antGainDB + hGainDB - attenDB
 
 	var baseSN float64
 	var conf float64
 	switch {
 	case f > muf:
-		baseSN = aboveMUFBaseSNR - (f-muf)*aboveMUFSlopePerMHz + powerGainDB + antGainDB - aboveMUFKpPenalty*kp
+		baseSN = aboveMUFBaseSNR - (f-muf)*aboveMUFSlopePerMHz + netGainDB - aboveMUFKpPenalty*kp
 		conf = math.Max(aboveMUFMinConf, aboveMUFBaseConf-(f-muf)*aboveMUFConfSlope)
 	case f < luf:
-		baseSN = belowLUFBaseSNR - (luf-f)*belowLUFSlopePerMHz + powerGainDB + antGainDB - belowLUFKpPenalty*kp
+		baseSN = belowLUFBaseSNR - (luf-f)*belowLUFSlopePerMHz + netGainDB - belowLUFKpPenalty*kp
 		conf = math.Max(belowLUFMinConf, belowLUFBaseConf-(luf-f)*belowLUFConfSlope)
 	default:
 		distPenalty := inWindowDistPenaltyPerKM * distKM
 		devPenalty := math.Abs(f-fot) * inWindowFOTDevSlope
-		baseSN = inWindowBaseSNR - distPenalty - devPenalty + powerGainDB + antGainDB - inWindowKpPenalty*kp
+		baseSN = inWindowBaseSNR - distPenalty - devPenalty + netGainDB - inWindowKpPenalty*kp
 		conf = math.Max(inWindowMinConf, math.Min(inWindowMaxConf,
 			inWindowBaseConf-inWindowKpConfPenalty*kp-math.Abs(f-fot)/math.Max(inWindowFOTMinDenomMHz, muf)*inWindowFOTConfWeight))
 	}
@@ -499,14 +575,14 @@ func evaluateBand(b HFBandSpec, muf, luf, distKM, hops, kp, powerGainDB, antGain
 	// Adjust S/N for receiver passband relative to 2400 Hz SSB reference; C/N reflects carrier-to-channel noise.
 	bwAdjustDB := powerLogFactorDB * math.Log10(cnToSNBandwidthRefHz/math.Max(1.0, bwHz))
 	snr := baseSN + bwAdjustDB
-	cnDB := baseSN + powerLogFactorDB*math.Log10(cnToSNBandwidthRefHz/cwBandwidthHz)*0.5
+	cnDB := snr + powerLogFactorDB*math.Log10(math.Max(1.0, bwHz)/cwBandwidthHz)*0.25
 	noiseFloorDBm := HFNoiseFloorDBm(f, bwHz)
 	rxPowerDBm := noiseFloorDBm + snr
 	fieldStrength := rxPowerDBm + fieldStrengthIsoConstDB + fieldStrengthFreqFactor*math.Log10(math.Max(1.0, f))
 
 	multipathMS := math.Round((multipathBaseMS+multipathPerHopMS*hops+multipathDistCoeff*distKM*(multipathRefFreqMHz/math.Max(multipathMinFreqMHz, f)))*roundTwoDecimals) / roundTwoDecimals
 
-	return BandPrediction{
+	bp := BandPrediction{
 		Band:               b.Name,
 		FreqMHz:            f,
 		SNR:                math.Round(snr*roundOneDecimal) / roundOneDecimal,
@@ -516,10 +592,84 @@ func evaluateBand(b HFBandSpec, muf, luf, distKM, hops, kp, powerGainDB, antGain
 		NoiseFloorDBm:      noiseFloorDBm,
 		SMeter:             FormatSMeter(rxPowerDBm),
 		Confidence:         math.Round(conf*roundTwoDecimals) / roundTwoDecimals,
+		HeightGainDB:       math.Round(hGainDB*roundOneDecimal) / roundOneDecimal,
 		MUF:                muf,
 		LUF:                luf,
 		MultipathDelayMS:   multipathMS,
 		Open:               open && snr >= openPathMinSNRDB,
+	}
+	bp.ReliabilityPct = estimateReliabilityPct(bp)
+	bp.EstThroughputKbps = estimateHFIPThroughputKbps(bwHz, snr, bp.Open)
+	return bp
+}
+
+// antennaHeightGainDB models ground-reflection / take-off angle gain (dB) as a function of
+// electrical height h/lambda and path distance (low heights favor NVIS, >=0.5 lambda favors DX).
+func antennaHeightGainDB(heightM, freqMHz, distKM float64) float64 {
+	if heightM <= 0 || freqMHz <= 0 {
+		return 0
+	}
+	wavelengthM := speedOfLightMPerMHz / freqMHz
+	hLambda := heightM / wavelengthM
+
+	var gain float64
+	if distKM <= nvisDistanceMaxKM {
+		// Short-range NVIS favors ~0.15-0.25 wavelength height.
+		gain = 2.0 - math.Abs(hLambda-0.22)*4.0
+	} else {
+		// DX skywave favors low take-off angle (h >= 0.5 lambda); very low mobile whips suffer ground loss.
+		switch {
+		case hLambda >= 0.5:
+			gain = math.Min(maxHeightGainBonusDB, 1.5+math.Log2(hLambda/0.5)*1.2)
+		case hLambda >= 0.25:
+			gain = (hLambda - 0.25) * 6.0
+		default:
+			gain = -5.0 * (1.0 - hLambda/0.25)
+		}
+	}
+	return math.Max(minHeightGainPenalty, math.Min(maxHeightGainBonusDB, gain))
+}
+
+// estimateHFIPThroughputKbps estimates practical HF-IP modem throughput (kbps) from channel
+// bandwidth (6/12/24/48 kHz etc.) and channel SNR using an efficiency-scaled Shannon-Hartley bound.
+func estimateHFIPThroughputKbps(bwHz, snrDB float64, open bool) float64 {
+	if !open || bwHz <= 0 || snrDB < -12.0 {
+		return 0
+	}
+	snrLin := math.Pow(10.0, snrDB/powerLogFactorDB)
+	capBps := bwHz * math.Log2(1.0+snrLin) * hfipModemEfficiency
+	return math.Round((capBps/bpsPerKbps)*roundOneDecimal) / roundOneDecimal
+}
+
+func selectOptimalBand(bands []BandPrediction, muf, luf float64) *BandRecommendation {
+	if len(bands) == 0 {
+		return nil
+	}
+	best := bands[0]
+	bestScore := -1e9
+	for _, b := range bands {
+		score := float64(b.ReliabilityPct)*2.0 + b.SNR
+		if b.Open {
+			score += 30.0
+		}
+		if score > bestScore {
+			bestScore = score
+			best = b
+		}
+	}
+	reason := fmt.Sprintf("Closest to FOT (%.1f MHz) within LUF %.1f–MUF %.1f MHz", fotMUFRatio*muf, luf, muf)
+	if !best.Open {
+		reason = fmt.Sprintf("Best available marginal band (MUF %.1f MHz / LUF %.1f MHz)", muf, luf)
+	}
+	return &BandRecommendation{
+		Band:              best.Band,
+		FreqMHz:           best.FreqMHz,
+		ReliabilityPct:    best.ReliabilityPct,
+		SNR:               best.SNR,
+		CNdB:              best.CNdB,
+		SMeter:            best.SMeter,
+		EstThroughputKbps: best.EstThroughputKbps,
+		Reason:            reason,
 	}
 }
 
@@ -542,10 +692,16 @@ func antennaGainDB(ant string) float64 {
 	switch strings.ToLower(strings.TrimSpace(ant)) {
 	case "yagi", "beam":
 		return antennaGainYagiDB
+	case "inverted_v", "inv_v":
+		return antennaGainInvertedVDB
 	case "vertical":
 		return antennaGainVerticalDB
 	case "efhw":
 		return antennaGainEFHWDB
+	case "loop", "magloop":
+		return antennaGainLoopDB
+	case "whip", "mobile_whip":
+		return antennaGainWhipDB
 	default:
 		return antennaGainDipoleDB
 	}

@@ -274,6 +274,18 @@ def verify_frontend():
     check("Frontend i18n (English / Japanese)", "HTTP GET + HTMX", "GET /?lang=ja, /ui/components/solar-history?lang=ja",
           "Localized Japanese UI labels across SSR page and HTMX partials", check_i18n_japanese)
 
+    def check_mobile_hfip_and_ml_solar():
+        mobs = json.loads(http_get(f"{WEB_URL}/v1/mobiles"))
+        assert mobs.get("count", 0) >= 2
+        sim = http_get(f"{WEB_URL}/ui/components/mobile-sim?callsign=JA1MOB/M&tx_grid=PM95&rx_grid=PM74&freq_khz=7074&power_w=50&antenna=whip&antenna_height_m=2.5&attenuation_db=3.0&mode=HFIP48")
+        assert "Optimal Band Now" in sim and "48.0 kHz" in sim
+        ml = http_get(f"{WEB_URL}/ui/components/solar-history?days=4015&forecast_days=60&algo=ensemble-ml")
+        assert "ensemble-ml-v1" in ml and "Backtest MAE" in ml
+        return "Mobile stations API, HF-IP 6/12/24/48kHz simulator, optimal band & SSN Ensemble ML verified"
+
+    check("Mobile Simulator, HF-IP & SSN ML", "HTTP GET + HTMX", "GET /v1/mobiles, /ui/components/mobile-sim, ?algo=ensemble-ml",
+          "Mobile station simulation with height/attenuation, HF-IP 48kHz, optimal band, and SSN ML backtest", check_mobile_hfip_and_ml_solar)
+
     return results
 
 

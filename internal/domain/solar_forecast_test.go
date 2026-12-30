@@ -182,3 +182,73 @@ func TestBroadcastScheduleParsingAndOnAir(t *testing.T) {
 	assert.Equal(t, "JOZ-TEST", customParsed[0].Callsign)
 	assert.Equal(t, "QN23", customParsed[0].Grid)
 }
+
+func TestHFIPBandwidthsMobileParamsAndOptimalBand(t *testing.T) {
+	t.Parallel()
+
+	assert.InDelta(t, 6000.0, domain.BandwidthForMode("HFIP6"), 0.1)
+	assert.InDelta(t, 12000.0, domain.BandwidthForMode("HFIP12"), 0.1)
+	assert.InDelta(t, 24000.0, domain.BandwidthForMode("HFIP24"), 0.1)
+	assert.InDelta(t, 48000.0, domain.BandwidthForMode("HFIP48"), 0.1)
+
+	now := time.Date(2026, 6, 15, 2, 0, 0, 0, time.UTC)
+	sw := domain.SpaceWeather{SFI: 155, SSN: 110, KIndex: 2, ObservedAt: now, TTLSec: 1800}
+
+	resLowAtten, err := domain.EvaluatePropagation(domain.PredictionRequest{
+		TXGrid:         "PM95",
+		RXGrid:         "PM74",
+		PowerW:         50,
+		Antenna:        "whip",
+		AntennaHeightM: 2.5,
+		AttenuationDB:  1.0,
+		BandwidthHz:    domain.BandwidthForMode("HFIP12"),
+		TargetFreqKHz:  7074,
+		Time:           now,
+	}, sw, "test-v1", now)
+	require.NoError(t, err)
+	require.NotNil(t, resLowAtten.OptimalBand)
+	require.NotNil(t, resLowAtten.CustomFreqEval)
+	assert.InDelta(t, 12000.0, resLowAtten.BandwidthHz, 0.1)
+	assert.InDelta(t, 2.5, resLowAtten.AntennaHeightM, 0.1)
+
+	resHighAtten, err := domain.EvaluatePropagation(domain.PredictionRequest{
+		TXGrid:         "PM95",
+		RXGrid:         "PM74",
+		PowerW:         50,
+		Antenna:        "whip",
+		AntennaHeightM: 2.5,
+		AttenuationDB:  10.0,
+		BandwidthHz:    domain.BandwidthForMode("HFIP48"),
+		TargetFreqKHz:  7074,
+		Time:           now,
+	}, sw, "test-v1", now)
+	require.NoError(t, err)
+	assert.Less(t, resHighAtten.CustomFreqEval.SNR, resLowAtten.CustomFreqEval.SNR, "higher attenuation and wider 48kHz BW should lower SNR")
+}
+
+func TestSolarForecastMLAlgorithmsAndBacktest(t *testing.T) {
+	t.Parallel()
+
+	hist := domain.BaselineSolarHistory(time.Time{})
+	algos := []string{
+		domain.SolarAlgoHoltBartels,
+		domain.SolarAlgoRidgeML,
+		domain.SolarAlgoKNNAnalog,
+		domain.SolarAlgoHarmonic11y,
+		domain.SolarAlgoEnsembleML,
+	}
+
+	for _, algo := range algos {
+		res := domain.ForecastSolarSeriesWithAlgo(hist, 30, algo)
+		assert.Equal(t, algo, res.Algorithm)
+		assert.NotEmpty(t, res.ModelVersion)
+		assert.Len(t, res.Forecast, 30)
+		assert.NotEmpty(t, res.AvailableAlgos)
+		assert.GreaterOrEqual(t, res.BacktestMAE, 0.0)
+		assert.GreaterOrEqual(t, res.BacktestRMSE, 0.0)
+		for _, pt := range res.Forecast {
+			assert.GreaterOrEqual(t, pt.SSN, 0.0)
+			assert.GreaterOrEqual(t, pt.SSNUpper, pt.SSN)
+		}
+	}
+}
