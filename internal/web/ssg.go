@@ -39,8 +39,11 @@ func (s *UIServer) ExportStaticSite(outDir string, data PageData) error {
 	if err := os.MkdirAll(outDir, ssgDirPerm); err != nil { // #nosec G301 -- public SSG output directory
 		return fmt.Errorf("create ssg output dir: %w", err)
 	}
+	if data.Lang == "" {
+		data.Lang = LangEN
+	}
 	if data.Title == "" {
-		data.Title = defaultPageTitle
+		data.Title = Translate(data.Lang, "page_title")
 	}
 	if data.Version == "" {
 		data.Version = version.Version

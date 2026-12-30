@@ -74,6 +74,7 @@ type UIServer struct {
 
 // PageData holds view model fields for the full SSR Radar page and SSG export.
 type PageData struct {
+	Lang                string
 	Title               string
 	Version             string
 	StaticPrefix        string
@@ -88,6 +89,7 @@ type PageData struct {
 func NewUIServer(deps Dependencies) (*UIServer, error) {
 	funcMap := template.FuncMap{
 		"mul100": func(v float64) float64 { return v * percentageScale },
+		"t":      Translate,
 	}
 
 	pageTmpl, err := template.New("layout").Funcs(funcMap).ParseFS(
@@ -152,6 +154,19 @@ func (s *UIServer) registerRoutes() {
 }
 
 func (s *UIServer) handleIndex(w http.ResponseWriter, r *http.Request) {
+	lang := DetectLang(r)
+	if strings.TrimSpace(r.URL.Query().Get("lang")) != "" {
+		http.SetCookie(w, &http.Cookie{ // #nosec G124 -- non-sensitive UI language preference cookie must also work on local HTTP
+			Name:     langCookieName,
+			Value:    lang,
+			Path:     "/",
+			MaxAge:   365 * 24 * 60 * 60,
+			HttpOnly: true,
+			Secure:   r.TLS != nil,
+			SameSite: http.SameSiteLaxMode,
+		})
+	}
+
 	sw := domain.DefaultSpaceWeather(time.Now().UTC())
 	degraded := true
 	ageLabel := unknownSpotAgeLabel
@@ -164,7 +179,8 @@ func (s *UIServer) handleIndex(w http.ResponseWriter, r *http.Request) {
 	}
 
 	data := PageData{
-		Title:               defaultPageTitle,
+		Lang:                lang,
+		Title:               Translate(lang, "page_title"),
 		Version:             version.Version,
 		StaticPrefix:        staticAssetPrefix,
 		TileURL:             s.deps.TileURL,
@@ -197,7 +213,7 @@ func (s *UIServer) handleSpaceWeather(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	s.renderPartial(w, "space_weather.html", map[string]any{
+	s.renderPartial(w, r, "space_weather.html", map[string]any{
 		"SpaceWeather":     sw,
 		"Degraded":         degraded,
 		"LastSpotAgeLabel": ageLabel,
@@ -242,7 +258,7 @@ func (s *UIServer) handleSearch(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	s.renderPartial(w, "search_results.html", map[string]any{
+	s.renderPartial(w, r, "search_results.html", map[string]any{
 		"QueryText": queryText,
 		"Window":    win,
 		"Status":    resp,
@@ -293,7 +309,7 @@ func (s *UIServer) handlePathDrawer(w http.ResponseWriter, r *http.Request) {
 			data["ConfidencePct"] = matched.Estimate.Confidence * percentageScale
 		}
 	}
-	s.renderPartial(w, "path_drawer.html", data)
+	s.renderPartial(w, r, "path_drawer.html", data)
 }
 
 func (s *UIServer) handleNodeDrawer(w http.ResponseWriter, r *http.Request) {
@@ -320,7 +336,7 @@ func (s *UIServer) handleNodeDrawer(w http.ResponseWriter, r *http.Request) {
 		data["Node"] = matched
 		data["HeartbeatText"] = matched.LastHeartbeatAt.UTC().Format(time.RFC3339)
 	}
-	s.renderPartial(w, "node_drawer.html", data)
+	s.renderPartial(w, r, "node_drawer.html", data)
 }
 
 func (s *UIServer) handlePredict(w http.ResponseWriter, r *http.Request) {
@@ -362,7 +378,7 @@ func (s *UIServer) handlePredict(w http.ResponseWriter, r *http.Request) {
 	} else {
 		data["Result"] = &resp.Prediction
 	}
-	s.renderPartial(w, "predict_panel.html", data)
+	s.renderPartial(w, r, "predict_panel.html", data)
 }
 
 func (s *UIServer) handleVOACAPMatrix(w http.ResponseWriter, r *http.Request) {
@@ -408,7 +424,7 @@ func (s *UIServer) handleVOACAPMatrix(w http.ResponseWriter, r *http.Request) {
 
 	if s.deps.Predict == nil {
 		data["ErrorMsg"] = "prediction service unavailable"
-		s.renderPartial(w, "voacap_matrix.html", data)
+		s.renderPartial(w, r, "voacap_matrix.html", data)
 		return
 	}
 
@@ -424,7 +440,7 @@ func (s *UIServer) handleVOACAPMatrix(w http.ResponseWriter, r *http.Request) {
 	} else {
 		data["Matrix"] = &mat
 	}
-	s.renderPartial(w, "voacap_matrix.html", data)
+	s.renderPartial(w, r, "voacap_matrix.html", data)
 }
 
 type bandActivityRow struct {
@@ -479,7 +495,7 @@ func (s *UIServer) handleBandStrip(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	s.renderPartial(w, "band_strip.html", map[string]any{
+	s.renderPartial(w, r, "band_strip.html", map[string]any{
 		"Window": win,
 		"Bands":  rows,
 		"Nodes":  nodes,
@@ -557,7 +573,7 @@ func (s *UIServer) renderSolarHistoryView(w http.ResponseWriter, r *http.Request
 	}
 
 	sampleCSV := "date,sfi,ssn,k_index\n2026-12-01,148,96,2\n2026-12-08,155,105,2\n2026-12-15,164,115,3\n2026-12-22,158,108,2\n2026-12-28,170,122,2"
-	s.renderPartial(w, "solar_history.html", map[string]any{
+	s.renderPartial(w, r, "solar_history.html", map[string]any{
 		"Days":              days,
 		"ModelVersion":      series.ModelVersion,
 		"HistoryCount":      len(series.History),
@@ -639,11 +655,16 @@ func buildSolarSVGPolylines(history []domain.SpaceWeather, forecast []domain.Sol
 	return strings.Join(hPts, " "), strings.Join(fPts, " "), strings.Join(band, " "), maxSSN
 }
 
-func (s *UIServer) renderPartial(w http.ResponseWriter, name string, data any) {
+func (s *UIServer) renderPartial(w http.ResponseWriter, r *http.Request, name string, data map[string]any) {
 	tmpl, ok := s.partTmpls[name]
 	if !ok {
 		http.Error(w, "template not found", http.StatusInternalServerError)
 		return
+	}
+	if data != nil {
+		if _, exists := data["Lang"]; !exists {
+			data["Lang"] = DetectLang(r)
+		}
 	}
 	s.renderTemplate(w, tmpl, name, data)
 }

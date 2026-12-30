@@ -1,13 +1,13 @@
-<div class="section-title">Observed Facts ({{.Window}})</div>
-<div class="kv"><span>Query</span><strong>{{.QueryText}}</strong></div>
-<div class="kv"><span>Activity</span><span class="badge {{if .Status.Facts.Active}}good{{else}}warn{{end}}">{{if .Status.Facts.Active}}ACTIVE{{else}}NO RECENT SPOT{{end}}</span></div>
-<div class="kv"><span>Total Observations</span><span>{{.Status.Facts.TotalCount}}</span></div>
+<div class="section-title">{{t .Lang "search_facts_title"}} ({{.Window}})</div>
+<div class="kv"><span>{{t .Lang "search_query"}}</span><strong>{{.QueryText}}</strong></div>
+<div class="kv"><span>{{t .Lang "search_activity"}}</span><span class="badge {{if .Status.Facts.Active}}good{{else}}warn{{end}}">{{if .Status.Facts.Active}}ACTIVE{{else}}{{t .Lang "search_no_spot"}}{{end}}</span></div>
+<div class="kv"><span>{{t .Lang "search_total_obs"}}</span><span>{{.Status.Facts.TotalCount}}</span></div>
 <div class="kv"><span>Spots / SDR / Local / WebSDR</span><span>{{len .Status.Facts.Spots}} / {{len .Status.Facts.SDR}} / {{len .Status.Facts.LocalPresence}} / {{len .Status.Facts.WebSDR}}</span></div>
-<div class="kv"><span>Freshness TTL</span><span>{{.Status.Facts.TTLSec}}s</span></div>
-<div class="kv"><span>Degraded</span><span>{{.Status.Degraded}}</span></div>
+<div class="kv"><span>{{t .Lang "search_ttl"}}</span><span>{{.Status.Facts.TTLSec}}s</span></div>
+<div class="kv"><span>{{t .Lang "search_degraded"}}</span><span>{{.Status.Degraded}}</span></div>
 
 {{if .Status.Facts.Spots}}
-<div class="section-title">Observed Reception Spots (source_type=spot)</div>
+<div class="section-title">{{t .Lang "search_spots_title"}}</div>
 {{range .Status.Facts.Spots}}
 <div class="kv">
   <span>{{.TXCallsign}} ({{.TXGrid}}) ↔ {{.RXCallsign}} ({{.RXGrid}})</span>
@@ -17,7 +17,7 @@
 {{end}}
 
 {{if .Status.Facts.SDR}}
-<div class="section-title">On-Prem SDR Detections (source_type=sdr)</div>
+<div class="section-title">{{t .Lang "search_sdr_title"}}</div>
 {{range .Status.Facts.SDR}}
 <div class="kv">
   <span>{{.SourceID}} ({{.TXGrid}} ↔ {{.RXGrid}})</span>
@@ -27,7 +27,7 @@
 {{end}}
 
 {{if .Status.Facts.LocalPresence}}
-<div class="section-title">Local RF Presence (Non-Directional)</div>
+<div class="section-title">{{t .Lang "search_local_title"}}</div>
 {{range .Status.Facts.LocalPresence}}
 <div class="kv">
   <span>{{.SourceID}} @ {{.RXGrid}}</span>
@@ -37,8 +37,8 @@
 {{end}}
 
 {{if .Status.Estimate}}
-<div class="section-title">Model Estimate (source_type=model)</div>
-<div class="kv"><span>Path</span><span>{{.Status.Estimate.TXGrid}} ↔ {{.Status.Estimate.RXGrid}} ({{printf "%.0f" .Status.Estimate.DistanceKM}} km)</span></div>
+<div class="section-title">{{t .Lang "search_model_title"}}</div>
+<div class="kv"><span>{{t .Lang "search_path"}}</span><span>{{.Status.Estimate.TXGrid}} ↔ {{.Status.Estimate.RXGrid}} ({{printf "%.0f" .Status.Estimate.DistanceKM}} km)</span></div>
 <div class="kv"><span>MUF / LUF</span><span>{{printf "%.1f" .Status.Estimate.MUF}} / {{printf "%.1f" .Status.Estimate.LUF}} MHz</span></div>
-<div class="kv"><span>Model Version</span><span class="badge model">{{.Status.Estimate.ModelVersion}}</span></div>
+<div class="kv"><span>{{t .Lang "path_model_ver"}}</span><span class="badge model">{{.Status.Estimate.ModelVersion}}</span></div>
 {{end}}
