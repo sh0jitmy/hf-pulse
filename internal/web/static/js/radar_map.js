@@ -756,6 +756,18 @@
         .bindTooltip(pinTooltipHTML, { direction: 'top', offset: [0, -10] })
         .addTo(mobileCoverageLayer);
 
+      pin.on('contextmenu', (ev) => {
+        if (ev.originalEvent) {
+          ev.originalEvent.preventDefault();
+          ev.originalEvent.stopPropagation();
+        }
+        const freqEl = document.getElementById('mobFreqInput');
+        if (freqEl) {
+          freqEl.focus();
+          freqEl.select();
+        }
+      });
+
       pin.on('dragend', async () => {
         const pos = pin.getLatLng();
         const clampedLat = Math.max(-85, Math.min(85, pos.lat));
@@ -791,9 +803,12 @@
     }
   }
 
-  window.hfPulseOpenMobileSim = function (qs) {
+  window.hfPulseOpenMobileSim = function (qs, focusFreq) {
     const mobileTab = document.querySelector('.dock-tab[data-tab="mobile"]');
     if (mobileTab) mobileTab.click();
+    if (focusFreq) {
+      state.pendingFocusFreq = true;
+    }
     if (window.htmx) {
       window.htmx.ajax('GET', `/ui/components/mobile-sim?${qs}`, {
         target: '#dockMobileBody',
@@ -983,6 +998,14 @@
             .bindTooltip(mobTooltipHTML, { direction: 'top', offset: [0, -8] })
             .bindPopup(popupHTML)
             .addTo(mobileLayer);
+
+          mk.on('contextmenu', (ev) => {
+            if (ev.originalEvent) {
+              ev.originalEvent.preventDefault();
+              ev.originalEvent.stopPropagation();
+            }
+            window.hfPulseOpenMobileSim(qs, true);
+          });
 
           mk.on('dragend', async () => {
             const pos = mk.getLatLng();
@@ -1480,6 +1503,14 @@
     if (ev.detail && ev.detail.target && ev.detail.target.id === 'dockMobileBody') {
       renderMobileStationList();
       renderMobileCoverageFromMeta();
+      if (state.pendingFocusFreq) {
+        state.pendingFocusFreq = false;
+        const freqEl = document.getElementById('mobFreqInput');
+        if (freqEl) {
+          freqEl.focus();
+          freqEl.select();
+        }
+      }
     }
   });
 

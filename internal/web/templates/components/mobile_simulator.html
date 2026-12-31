@@ -94,6 +94,16 @@
         <button type="button" style="width:50%;background:#f59e0b;color:#04101d;font-weight:700;" onclick="window.hfPulseAssignFormTo24h && window.hfPulseAssignFormTo24h('dx', this.form)">DX</button>
       </div>
     </form>
+    <div style="display:flex;gap:4px;flex-wrap:wrap;margin-bottom:6px;align-items:center;">
+      <span class="muted-note" style="font-size:11px;">Quick Freq:</span>
+      <button type="button" class="badge" style="cursor:pointer;" onclick="window.hfPulseSelectMobileFreq(3573)">80m (3.57M)</button>
+      <button type="button" class="badge" style="cursor:pointer;" onclick="window.hfPulseSelectMobileFreq(7074)">40m (7.07M)</button>
+      <button type="button" class="badge" style="cursor:pointer;" onclick="window.hfPulseSelectMobileFreq(10136)">30m (10.14M)</button>
+      <button type="button" class="badge" style="cursor:pointer;" onclick="window.hfPulseSelectMobileFreq(14100)">20m (14.10M)</button>
+      <button type="button" class="badge" style="cursor:pointer;" onclick="window.hfPulseSelectMobileFreq(18110)">17m (18.11M)</button>
+      <button type="button" class="badge" style="cursor:pointer;" onclick="window.hfPulseSelectMobileFreq(21150)">15m (21.15M)</button>
+      <button type="button" class="badge" style="cursor:pointer;" onclick="window.hfPulseSelectMobileFreq(28200)">10m (28.20M)</button>
+    </div>
     <div id="mobileSaveStatus" class="muted-note" style="margin-bottom:6px;"></div>
 
     {{if .ErrorMsg}}
