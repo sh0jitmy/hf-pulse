@@ -372,6 +372,7 @@ type MobileStation struct {
 	BandwidthHz    float64   `json:"bandwidth_hz"`
 	HeadingDeg     float64   `json:"heading_deg,omitempty"`
 	SpeedKmh       float64   `json:"speed_kmh,omitempty"`
+	Locked         bool      `json:"locked,omitempty"`
 	UpdatedAt      time.Time `json:"updated_at"`
 }
 

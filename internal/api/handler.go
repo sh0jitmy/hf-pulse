@@ -117,6 +117,7 @@ func defaultMobileStations() map[string]domain.MobileStation {
 			BandwidthHz:    domain.BandwidthForMode("HFIP24"),
 			HeadingDeg:     0,
 			SpeedKmh:       0,
+			Locked:         true,
 			UpdatedAt:      now,
 		},
 		"mob-jp-01": {

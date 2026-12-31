@@ -40,6 +40,9 @@
       setAsDX: 'DX',
       clearQTHBtn: 'Clear QTH',
       clearDXBtn: 'Clear DX',
+      lockBtn: '🔓 Lock',
+      unlockBtn: '🔒 Locked',
+      lockedTag: '🔒 Locked',
       fixedLabel: 'Fixed',
       mobileLabel: 'Mobile',
       importedPrefix: 'Imported ',
@@ -70,6 +73,9 @@
       setAsDX: 'DX',
       clearQTHBtn: 'QTH解除',
       clearDXBtn: 'DX解除',
+      lockBtn: '🔓 固定する',
+      unlockBtn: '🔒 固定中',
+      lockedTag: '🔒 位置固定',
       fixedLabel: '固定',
       mobileLabel: '移動',
       importedPrefix: '日本のHF放送局を ',
@@ -739,9 +745,13 @@
           Ant: ${cov.antenna || 'whip'} (${cov.antenna_height_m}m) · Atten: ${cov.attenuation_db} dB<br/>
           Ground: 0–${z.ground_wave_km} km · 1-Hop: ${z.one_hop_outer_km > 0 ? '~' + z.one_hop_outer_km + ' km' : 'Closed'} (${z.est_one_hop_s_meter})
         </div>`;
+      const activeCallUp = (meta.dataset.callsign || '').toUpperCase();
+      const matchedMob = (state.mobiles || []).find((x) => (x.callsign || '').toUpperCase() === activeCallUp);
+      const isPinLocked = matchedMob ? Boolean(matchedMob.locked) : false;
+
       const pin = L.marker([cov.lat, cov.lon], {
-        draggable: true,
-        icon: makePinIcon(`${iconEmoji} ${meta.dataset.callsign || 'STA'}`, 'qth-pin')
+        draggable: !isPinLocked,
+        icon: makePinIcon(`${iconEmoji}${isPinLocked ? '🔒' : ''} ${meta.dataset.callsign || 'STA'}`, 'qth-pin')
       })
         .bindTooltip(pinTooltipHTML, { direction: 'top', offset: [0, -10] })
         .addTo(mobileCoverageLayer);
@@ -791,6 +801,26 @@
       });
     }
     map.closePopup();
+  };
+
+  window.hfPulseToggleLock = async function (id) {
+    const m = (state.mobiles || []).find((x) => x.id === id);
+    if (!m) return;
+    const payload = Object.assign({}, m, { locked: !m.locked });
+    try {
+      const res = await fetch('/v1/mobiles', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload)
+      });
+      if (res.ok) {
+        map.closePopup();
+        await loadMobileStations();
+        renderMobileCoverageFromMeta();
+      }
+    } catch (_err) {
+      // Ignore transient errors
+    }
   };
 
   window.hfPulseDeleteMobile = async function (id) {
@@ -857,6 +887,7 @@
         <td><span class="badge">${m.mode}</span></td>
         <td style="white-space:nowrap;">
           <button type="button" onclick="window.hfPulseOpenMobileSim('${qs}')" style="background:#22c55e;color:#04101d;border:none;border-radius:4px;padding:2px 6px;font-size:11px;font-weight:700;cursor:pointer;">${msg.showCoverage}</button>
+          <button type="button" onclick="window.hfPulseToggleLock('${m.id}')" style="background:${m.locked ? 'rgba(250,204,21,0.22)' : 'rgba(148,163,184,0.18)'};color:${m.locked ? '#fde047' : '#cbd5e1'};border:1px solid ${m.locked ? 'rgba(250,204,21,0.45)' : 'rgba(148,163,184,0.35)'};border-radius:4px;padding:2px 6px;font-size:11px;cursor:pointer;margin-left:3px;">${m.locked ? msg.unlockBtn : msg.lockBtn}</button>
           <button type="button" onclick="window.hfPulseAssignStationTo24h('qth','${safeCall}','${m.grid}',${Number(m.power_w) || 50},'${safeAnt}',${Number(m.antenna_height_m) || 2.5},${Number(m.attenuation_db) || 0},'${safeMode}',${Number(m.lat)},${Number(m.lon)})" style="background:${isQTH ? '#f43f5e' : '#0ea5e9'};color:#04101d;border:none;border-radius:4px;padding:2px 6px;font-size:11px;font-weight:700;cursor:pointer;margin-left:3px;">${isQTH ? msg.clearQTHBtn : msg.setAsQTH}</button>
           <button type="button" onclick="window.hfPulseAssignStationTo24h('dx','${safeCall}','${m.grid}',0,'',0,0,'',${Number(m.lat)},${Number(m.lon)})" style="background:${isDX ? '#f43f5e' : '#f59e0b'};color:#04101d;border:none;border-radius:4px;padding:2px 6px;font-size:11px;font-weight:700;cursor:pointer;margin-left:3px;">${isDX ? msg.clearDXBtn : msg.setAsDX}</button>
           <button type="button" onclick="window.hfPulseDeleteMobile('${m.id}')" style="background:rgba(244,63,94,0.2);color:#fda4af;border:1px solid rgba(244,63,94,0.4);border-radius:4px;padding:2px 6px;font-size:11px;cursor:pointer;margin-left:3px;">${msg.deleteBtn}</button>
@@ -904,14 +935,16 @@
         const safeMode = String(m.mode || 'HFIP12').replace(/'/g, '');
         const isQTH = state.showQTH && state.txCallsign && state.txCallsign === m.callsign;
         const isDX = state.showDX && state.rxCallsign && state.rxCallsign === m.callsign;
+        const isLocked = Boolean(m.locked);
         const popupHTML = `
-          <div style="font-size:12px;line-height:1.45;min-width:225px;">
-            <strong>${iconEmoji} ${m.callsign}</strong> ${m.name ? '— ' + m.name : ''}<br/>
+          <div style="font-size:12px;line-height:1.45;min-width:235px;">
+            <strong>${iconEmoji} ${m.callsign}</strong> ${m.name ? '— ' + m.name : ''}${isLocked ? ` <span style="color:#fde047;font-size:10px;">${msg.lockedTag}</span>` : ''}<br/>
             <span>${motionText} · Grid <code>${m.grid}</code></span><br/>
             <span>${Number(m.freq_khz).toFixed(1)} kHz · ${m.power_w}W · ${m.antenna} (${m.antenna_height_m}m)</span><br/>
             <span style="color:#64748b;">${m.mode} · Atten ${m.attenuation_db} dB</span><br/>
             <div style="margin-top:6px;display:flex;gap:5px;flex-wrap:wrap;">
               <button type="button" onclick="window.hfPulseOpenMobileSim('${qs}')" style="background:${markerColor};color:#04101d;border:none;border-radius:4px;padding:3px 7px;font-weight:700;cursor:pointer;">${msg.openMobileSim}</button>
+              <button type="button" onclick="window.hfPulseToggleLock('${m.id}')" style="background:${isLocked ? '#facc15' : '#475569'};color:${isLocked ? '#04101d' : '#f8fafc'};border:none;border-radius:4px;padding:3px 7px;font-weight:700;cursor:pointer;">${isLocked ? msg.unlockBtn : msg.lockBtn}</button>
               <button type="button" onclick="window.hfPulseAssignStationTo24h('qth','${safeCall}','${m.grid}',${Number(m.power_w) || 50},'${safeAnt}',${Number(m.antenna_height_m) || 2.5},${Number(m.attenuation_db) || 0},'${safeMode}',${Number(m.lat)},${Number(m.lon)})" style="background:${isQTH ? '#f43f5e' : '#0ea5e9'};color:#04101d;border:none;border-radius:4px;padding:3px 7px;font-weight:700;cursor:pointer;">${isQTH ? msg.clearQTHBtn : msg.setAsQTH}</button>
               <button type="button" onclick="window.hfPulseAssignStationTo24h('dx','${safeCall}','${m.grid}',0,'',0,0,'',${Number(m.lat)},${Number(m.lon)})" style="background:${isDX ? '#f43f5e' : '#f59e0b'};color:#04101d;border:none;border-radius:4px;padding:3px 7px;font-weight:700;cursor:pointer;">${isDX ? msg.clearDXBtn : msg.setAsDX}</button>
             </div>
@@ -919,14 +952,14 @@
 
         const mobTooltipHTML = `
           <div style="font-size:11px;line-height:1.4;">
-            <strong>${iconEmoji} ${m.callsign}</strong>${m.name ? ' — ' + m.name : ''} (${m.grid})<br/>
+            <strong>${iconEmoji} ${m.callsign}</strong>${m.name ? ' — ' + m.name : ''} (${m.grid})${isLocked ? ' · ' + msg.lockedTag : ''}<br/>
             ${motionText} · ${Number(m.freq_khz).toFixed(1)} kHz · ${Number(m.power_w).toFixed(0)}W · ${m.mode}<br/>
             Ant: ${m.antenna} (${m.antenna_height_m}m) · Atten: ${m.attenuation_db} dB
           </div>`;
 
         const dotIcon = L.divIcon({
           className: '',
-          html: `<div style="width:14px;height:14px;border-radius:50%;background:${markerColor};border:2px solid #ffffff;box-shadow:0 0 6px ${markerColor};cursor:grab;"></div>`,
+          html: `<div style="width:14px;height:14px;border-radius:50%;background:${markerColor};border:2px solid ${isLocked ? '#facc15' : '#ffffff'};box-shadow:0 0 6px ${markerColor};cursor:${isLocked ? 'pointer' : 'grab'};"></div>`,
           iconSize: [14, 14],
           iconAnchor: [7, 7]
         });
@@ -944,7 +977,7 @@
             }).addTo(mobileLayer);
           }
           const mk = L.marker([m.lat, m.lon + lonShift], {
-            draggable: true,
+            draggable: !isLocked,
             icon: dotIcon
           })
             .bindTooltip(mobTooltipHTML, { direction: 'top', offset: [0, -8] })
