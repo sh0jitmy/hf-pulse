@@ -29,6 +29,10 @@
       showCoverage: 'Show',
       deleteBtn: 'Del',
       noMobiles: 'No mobile stations saved yet. Right-click the map to place one.',
+      ctxPlaceMobile: '🚗 Place Mobile Here (Coverage)',
+      ctxAddMobile: '➕ Add New Mobile to List',
+      ctxSetQTH: '📍 Set as Home (QTH)',
+      ctxSetDX: '🎯 Set as Target (DX)',
       importedPrefix: 'Imported ',
       importedSuffix: ' JP HF broadcast station(s) into map.'
     },
@@ -46,6 +50,10 @@
       showCoverage: '覆域表示',
       deleteBtn: '削除',
       noMobiles: '登録された移動局がありません。地図上で右クリックして配置してください。',
+      ctxPlaceMobile: '🚗 ここへ移動局を配置（覆域表示）',
+      ctxAddMobile: '➕ 新規移動局としてリストに追加',
+      ctxSetQTH: '📍 自局 (QTH) に設定',
+      ctxSetDX: '🎯 相手局 (DX) に設定',
       importedPrefix: '日本のHF放送局を ',
       importedSuffix: ' 件取り込み地図に反映しました。'
     }
@@ -1011,18 +1019,14 @@
     }
   });
 
-  // Right-click anywhere on the map to place a mobile station at that coordinate & compute its coverage footprint.
-  map.on('contextmenu', (ev) => {
-    if (ev.originalEvent) ev.originalEvent.preventDefault();
-    const normLon = ((ev.latlng.lng + 180) % 360 + 360) % 360 - 180;
-    const latStr = ev.latlng.lat.toFixed(4);
-    const lonStr = normLon.toFixed(4);
-
+  window.hfPulsePlaceMobileAt = function (lat, lon) {
+    map.closePopup();
+    const latStr = Number(lat).toFixed(4);
+    const lonStr = Number(lon).toFixed(4);
     const mobileTab = document.querySelector('.dock-tab[data-tab="mobile"]');
     if (mobileTab && !mobileTab.classList.contains('active')) {
       mobileTab.click();
     }
-
     const latEl = document.getElementById('mobLatInput');
     const lonEl = document.getElementById('mobLonInput');
     const form = document.getElementById('mobileSimForm');
@@ -1036,6 +1040,76 @@
         swap: 'innerHTML'
       });
     }
+  };
+
+  window.hfPulseAddMobileAt = async function (lat, lon) {
+    map.closePopup();
+    const grid = latLonToGrid4(lat, lon);
+    const idx = (state.mobiles ? state.mobiles.length : 0) + 1;
+    const callsign = `MOB-${grid}-${idx}`;
+    const form = document.getElementById('mobileSimForm');
+    const fd = form ? new FormData(form) : null;
+    const payload = {
+      callsign: callsign,
+      name: `Mobile @ ${grid}`,
+      lat: Number(lat),
+      lon: Number(lon),
+      freq_khz: fd ? (Number(fd.get('freq_khz')) || 7074) : 7074,
+      power_w: fd ? (Number(fd.get('power_w')) || 50) : 50,
+      antenna: fd ? (String(fd.get('antenna') || 'whip')) : 'whip',
+      antenna_height_m: fd ? (Number(fd.get('antenna_height_m')) || 2.5) : 2.5,
+      attenuation_db: fd ? (Number(fd.get('attenuation_db')) || 3.0) : 3.0,
+      mode: fd ? (String(fd.get('mode') || 'HFIP12')) : 'HFIP12'
+    };
+    try {
+      const res = await fetch('/v1/mobiles', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload)
+      });
+      if (res.ok) {
+        const created = await res.json();
+        await loadMobileStations();
+        const qs = new URLSearchParams({
+          callsign: created.callsign,
+          lat: String(created.lat),
+          lon: String(created.lon),
+          freq_khz: String(created.freq_khz),
+          power_w: String(created.power_w),
+          antenna: created.antenna,
+          antenna_height_m: String(created.antenna_height_m),
+          attenuation_db: String(created.attenuation_db),
+          mode: created.mode
+        }).toString();
+        window.hfPulseOpenMobileSim(qs);
+      }
+    } catch (_err) {
+      // Ignore transient errors
+    }
+  };
+
+  // Right-click anywhere on the map to open an action context menu (place mobile, add mobile, set QTH/DX).
+  map.on('contextmenu', (ev) => {
+    if (ev.originalEvent) ev.originalEvent.preventDefault();
+    const normLon = ((ev.latlng.lng + 180) % 360 + 360) % 360 - 180;
+    const lat = Number(ev.latlng.lat.toFixed(4));
+    const lon = Number(normLon.toFixed(4));
+    const grid = latLonToGrid4(lat, lon);
+
+    const btnStyle = 'display:block;width:100%;text-align:left;background:#0f2038;color:#e6f1ff;border:1px solid rgba(82,160,235,0.3);border-radius:5px;padding:5px 8px;margin-top:4px;font-size:12px;cursor:pointer;';
+    const menuHTML = `
+      <div style="min-width:210px;font-size:12px;">
+        <div style="font-weight:700;margin-bottom:4px;color:#38bdf8;">📍 ${grid} (${lat.toFixed(2)}, ${lon.toFixed(2)})</div>
+        <button type="button" style="${btnStyle}" onclick="window.hfPulsePlaceMobileAt(${lat}, ${lon})">${msg.ctxPlaceMobile}</button>
+        <button type="button" style="${btnStyle}" onclick="window.hfPulseAddMobileAt(${lat}, ${lon})">${msg.ctxAddMobile}</button>
+        <button type="button" style="${btnStyle}" onclick="window.hfPulseSetTX('${grid}', 100)">${msg.ctxSetQTH}</button>
+        <button type="button" style="${btnStyle}" onclick="window.hfPulseSetDX('${grid}')">${msg.ctxSetDX}</button>
+      </div>`;
+
+    L.popup({ closeButton: true, minWidth: 215 })
+      .setLatLng(ev.latlng)
+      .setContent(menuHTML)
+      .openOn(map);
   });
 
   map.on('zoomend', refreshMapData);
