@@ -168,6 +168,11 @@ func TestHTMXRadarPagesAndPartials(t *testing.T) {
 			contains: []string{"voacap-matrix", "PM95", "CM87", "23Z", "20m", "E (dBµV/m)"},
 		},
 		{
+			name:     "HTMX VOACAP 24h Matrix Partial (JST Timezone)",
+			path:     "/ui/components/voacap-matrix?tx_grid=PM95&rx_grid=CM87&power_w=50&antenna=whip&antenna_height_m=2.5&attenuation_db=3&tz=jst&mode=HFIP12",
+			contains: []string{"voacap-matrix", "00J", "23J", "JST (00J–23J)"},
+		},
+		{
 			name:     "HTMX WebSDR Band Strip Partial",
 			path:     "/ui/components/band-strip?window=15m",
 			contains: []string{"Live HF Band Activity", "20m", "sdr-tokyo-01", "ONLINE"},

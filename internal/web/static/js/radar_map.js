@@ -33,6 +33,13 @@
       ctxAddFixed: '➕ Add Fixed Station (0 km/h)',
       ctxAddMobile: '🚗 Add Mobile Station (60 km/h)',
       ctxSetDX: '🎯 Set as 24h Target (DX)',
+      ctxClearQTH: '❌ Clear QTH Pin',
+      ctxClearDX: '❌ Clear DX Pin',
+      ctxClearBoth: '❌ Clear QTH & DX Pins',
+      setAsQTH: 'QTH',
+      setAsDX: 'DX',
+      clearQTHBtn: 'Clear QTH',
+      clearDXBtn: 'Clear DX',
       fixedLabel: 'Fixed',
       mobileLabel: 'Mobile',
       importedPrefix: 'Imported ',
@@ -56,6 +63,13 @@
       ctxAddFixed: '➕ 固定局として追加 (0 km/h)',
       ctxAddMobile: '🚗 移動局として追加 (60 km/h)',
       ctxSetDX: '🎯 24h伝播の相手局に設定',
+      ctxClearQTH: '❌ QTH (自局) を解除',
+      ctxClearDX: '❌ DX (相手局) を解除',
+      ctxClearBoth: '❌ QTH / DX を両方解除',
+      setAsQTH: 'QTH',
+      setAsDX: 'DX',
+      clearQTHBtn: 'QTH解除',
+      clearDXBtn: 'DX解除',
       fixedLabel: '固定',
       mobileLabel: '移動',
       importedPrefix: '日本のHF放送局を ',
@@ -71,6 +85,12 @@
     theme: 'dark',
     txGrid: 'PM95',
     rxGrid: 'CM87',
+    txCallsign: '',
+    rxCallsign: '',
+    txHeightM: 0,
+    txAttenDB: 0,
+    showQTH: false,
+    showDX: false,
     showQTHDX: false,
     paths: [],
     density: [],
@@ -269,6 +289,9 @@
     const rx = document.getElementById('rxGridInput');
     const pw = document.getElementById('powerInput');
     const ant = document.getElementById('antennaInput');
+    const tzSel = document.querySelector('#dockVoacapBody select[name="tz"]');
+    const metricSel = document.querySelector('#dockVoacapBody select[name="metric"]');
+    const modeSel = document.querySelector('#dockVoacapBody select[name="mode"]');
     if (tx) tx.value = state.txGrid;
     if (rx) rx.value = state.rxGrid;
     if (window.htmx) {
@@ -276,8 +299,13 @@
         tx_grid: state.txGrid,
         rx_grid: state.rxGrid,
         power_w: pw ? pw.value : '100',
-        antenna: ant ? ant.value : 'yagi'
+        antenna: ant ? ant.value : 'yagi',
+        tz: tzSel ? tzSel.value : 'utc',
+        metric: metricSel ? metricSel.value : 'rel',
+        mode: modeSel ? modeSel.value : 'SSB'
       });
+      if (state.txHeightM > 0) qs.set('antenna_height_m', String(state.txHeightM));
+      if (state.txAttenDB > 0) qs.set('attenuation_db', String(state.txAttenDB));
       window.htmx.ajax('GET', `/ui/components/voacap-matrix?${qs.toString()}`, {
         target: '#dockVoacapBody',
         swap: 'innerHTML'
@@ -288,7 +316,7 @@
   // Concentric HF Propagation Zones (Ground wave -> Skip/Dead zone -> 1-hop -> 2-hop Skywave)
   async function refreshConcentricZones() {
     zoneLayer.clearLayers();
-    if (!state.showQTHDX || !isChecked('layerZones')) return;
+    if (!state.showQTH || !isChecked('layerZones')) return;
     const band = state.band || '20m';
     const pw = document.getElementById('powerInput');
     const qs = new URLSearchParams({
@@ -414,9 +442,90 @@
     }
   }
 
+  window.hfPulseClearQTH = function () {
+    state.showQTH = false;
+    state.txCallsign = '';
+    state.txHeightM = 0;
+    state.txAttenDB = 0;
+    state.showQTHDX = state.showDX;
+    map.closePopup();
+    renderQTHDXPins();
+    refreshConcentricZones();
+    renderMobileStationList();
+  };
+
+  window.hfPulseClearDX = function () {
+    state.showDX = false;
+    state.rxCallsign = '';
+    state.showQTHDX = state.showQTH;
+    map.closePopup();
+    renderQTHDXPins();
+    renderMobileStationList();
+  };
+
+  window.hfPulseClearQTHDX = function () {
+    state.showQTH = false;
+    state.showDX = false;
+    state.showQTHDX = false;
+    state.txCallsign = '';
+    state.rxCallsign = '';
+    state.txHeightM = 0;
+    state.txAttenDB = 0;
+    map.closePopup();
+    renderQTHDXPins();
+    refreshConcentricZones();
+    renderMobileStationList();
+  };
+
+  window.hfPulseAssignStationTo24h = function (role, callsign, grid, powerW, antenna, heightM, attenDB, mode) {
+    map.closePopup();
+    const normGrid = (grid || 'PM95').toUpperCase().slice(0, 6);
+    if (role === 'qth') {
+      if (state.showQTH && state.txCallsign && state.txCallsign === callsign) {
+        window.hfPulseClearQTH();
+        return;
+      }
+      state.txGrid = normGrid;
+      state.txCallsign = callsign || '';
+      state.txHeightM = Number(heightM) || 0;
+      state.txAttenDB = Number(attenDB) || 0;
+      state.showQTH = true;
+      state.showQTHDX = true;
+      const pwrInput = document.getElementById('powerInput');
+      if (pwrInput && powerW > 0) pwrInput.value = String(Math.round(powerW));
+      const antInput = document.getElementById('antennaInput');
+      if (antInput && antenna) {
+        for (const opt of antInput.options) {
+          if (opt.value === antenna) { antInput.value = antenna; break; }
+        }
+      }
+      const modeSel = document.querySelector('#dockVoacapBody select[name="mode"]');
+      if (modeSel && mode) modeSel.value = mode;
+    } else {
+      if (state.showDX && state.rxCallsign && state.rxCallsign === callsign) {
+        window.hfPulseClearDX();
+        return;
+      }
+      state.rxGrid = normGrid;
+      state.rxCallsign = callsign || '';
+      state.showDX = true;
+      state.showQTHDX = true;
+    }
+    const voacapTab = document.querySelector('.dock-tab[data-tab="voacap"]');
+    if (voacapTab && !voacapTab.classList.contains('active')) {
+      voacapTab.click();
+    }
+    renderQTHDXPins();
+    triggerVOACAPRefresh();
+    refreshConcentricZones();
+    renderMobileStationList();
+  };
+
   window.hfPulseSetTX = function (grid, powerW) {
     if (!grid || grid.length < 4) return;
     state.txGrid = grid.toUpperCase().slice(0, 6);
+    state.txCallsign = '';
+    state.showQTH = true;
     state.showQTHDX = true;
     const pwrInput = document.querySelector('#voacapQuickForm input[name="power_w"]');
     if (pwrInput && powerW > 0) pwrInput.value = String(Math.round(powerW));
@@ -429,6 +538,8 @@
   window.hfPulseSetDX = function (grid) {
     if (!grid || grid.length < 4) return;
     state.rxGrid = grid.toUpperCase().slice(0, 6);
+    state.rxCallsign = '';
+    state.showDX = true;
     state.showQTHDX = true;
     renderQTHDXPins();
     triggerVOACAPRefresh();
@@ -671,6 +782,11 @@
         mode: m.mode || 'HFIP12'
       }).toString();
       const isActive = (m.callsign || '').toUpperCase() === activeCall;
+      const isQTH = state.showQTH && state.txCallsign && state.txCallsign === m.callsign;
+      const isDX = state.showDX && state.rxCallsign && state.rxCallsign === m.callsign;
+      const safeCall = String(m.callsign || '').replace(/'/g, '');
+      const safeAnt = String(m.antenna || 'whip').replace(/'/g, '');
+      const safeMode = String(m.mode || 'HFIP12').replace(/'/g, '');
       html += `<tr style="${isActive ? 'background:rgba(34,197,94,0.16);' : ''}">
         <td><strong>${iconEmoji} ${m.callsign}</strong></td>
         <td>${motionBadge}</td>
@@ -681,6 +797,8 @@
         <td><span class="badge">${m.mode}</span></td>
         <td style="white-space:nowrap;">
           <button type="button" onclick="window.hfPulseOpenMobileSim('${qs}')" style="background:#22c55e;color:#04101d;border:none;border-radius:4px;padding:2px 6px;font-size:11px;font-weight:700;cursor:pointer;">${msg.showCoverage}</button>
+          <button type="button" onclick="window.hfPulseAssignStationTo24h('qth','${safeCall}','${m.grid}',${Number(m.power_w) || 50},'${safeAnt}',${Number(m.antenna_height_m) || 2.5},${Number(m.attenuation_db) || 0},'${safeMode}')" style="background:${isQTH ? '#f43f5e' : '#0ea5e9'};color:#04101d;border:none;border-radius:4px;padding:2px 6px;font-size:11px;font-weight:700;cursor:pointer;margin-left:3px;">${isQTH ? msg.clearQTHBtn : msg.setAsQTH}</button>
+          <button type="button" onclick="window.hfPulseAssignStationTo24h('dx','${safeCall}','${m.grid}',0,'',0,0,'')" style="background:${isDX ? '#f43f5e' : '#f59e0b'};color:#04101d;border:none;border-radius:4px;padding:2px 6px;font-size:11px;font-weight:700;cursor:pointer;margin-left:3px;">${isDX ? msg.clearDXBtn : msg.setAsDX}</button>
           <button type="button" onclick="window.hfPulseDeleteMobile('${m.id}')" style="background:rgba(244,63,94,0.2);color:#fda4af;border:1px solid rgba(244,63,94,0.4);border-radius:4px;padding:2px 6px;font-size:11px;cursor:pointer;margin-left:3px;">${msg.deleteBtn}</button>
         </td>
       </tr>`;
@@ -721,14 +839,21 @@
           mode: m.mode || 'HFIP12'
         }).toString();
 
+        const safeCall = String(m.callsign || '').replace(/'/g, '');
+        const safeAnt = String(m.antenna || 'whip').replace(/'/g, '');
+        const safeMode = String(m.mode || 'HFIP12').replace(/'/g, '');
+        const isQTH = state.showQTH && state.txCallsign && state.txCallsign === m.callsign;
+        const isDX = state.showDX && state.rxCallsign && state.rxCallsign === m.callsign;
         const popupHTML = `
-          <div style="font-size:12px;line-height:1.45;min-width:215px;">
+          <div style="font-size:12px;line-height:1.45;min-width:225px;">
             <strong>${iconEmoji} ${m.callsign}</strong> ${m.name ? '— ' + m.name : ''}<br/>
             <span>${motionText} · Grid <code>${m.grid}</code></span><br/>
             <span>${Number(m.freq_khz).toFixed(1)} kHz · ${m.power_w}W · ${m.antenna} (${m.antenna_height_m}m)</span><br/>
             <span style="color:#64748b;">${m.mode} · Atten ${m.attenuation_db} dB</span><br/>
-            <div style="margin-top:6px;">
+            <div style="margin-top:6px;display:flex;gap:5px;flex-wrap:wrap;">
               <button type="button" onclick="window.hfPulseOpenMobileSim('${qs}')" style="background:${markerColor};color:#04101d;border:none;border-radius:4px;padding:3px 7px;font-weight:700;cursor:pointer;">${msg.openMobileSim}</button>
+              <button type="button" onclick="window.hfPulseAssignStationTo24h('qth','${safeCall}','${m.grid}',${Number(m.power_w) || 50},'${safeAnt}',${Number(m.antenna_height_m) || 2.5},${Number(m.attenuation_db) || 0},'${safeMode}')" style="background:${isQTH ? '#f43f5e' : '#0ea5e9'};color:#04101d;border:none;border-radius:4px;padding:3px 7px;font-weight:700;cursor:pointer;">${isQTH ? msg.clearQTHBtn : msg.setAsQTH}</button>
+              <button type="button" onclick="window.hfPulseAssignStationTo24h('dx','${safeCall}','${m.grid}',0,'',0,0,'')" style="background:${isDX ? '#f43f5e' : '#f59e0b'};color:#04101d;border:none;border-radius:4px;padding:3px 7px;font-weight:700;cursor:pointer;">${isDX ? msg.clearDXBtn : msg.setAsDX}</button>
             </div>
           </div>`;
 
@@ -828,7 +953,9 @@
 
   function renderQTHDXPins() {
     qthDxLayer.clearLayers();
-    if (!state.showQTHDX) return;
+    qthMarker = null;
+    dxMarker = null;
+    if (!state.showQTH && !state.showDX) return;
     const txLL = gridToLatLon(state.txGrid) || [35.5, 139.0];
     const rxLL = gridToLatLon(state.rxGrid) || [37.5, -123.0];
 
@@ -836,36 +963,72 @@
     let rxLonAdj = rxLL[1];
     if (txLL[1] > 60 && rxLonAdj < -30) rxLonAdj += 360;
 
-    qthMarker = L.marker(txLL, {
-      draggable: true,
-      icon: makePinIcon(`QTH ${state.txGrid}`, 'qth-pin')
-    })
-      .bindTooltip(buildQTHTooltipHTML(txLL[0], txLL[1]), { direction: 'top', offset: [0, -10] })
-      .addTo(qthDxLayer);
+    const btnStyle = 'display:block;width:100%;text-align:left;background:#0f2038;color:#e6f1ff;border:1px solid rgba(244,63,94,0.4);border-radius:5px;padding:4px 8px;margin-top:4px;font-size:12px;cursor:pointer;';
 
-    dxMarker = L.marker([rxLL[0], rxLonAdj], {
-      draggable: true,
-      icon: makePinIcon(`DX ${state.rxGrid}`, 'dx-pin')
-    })
-      .bindTooltip(`<strong>🎯 DX ${state.rxGrid}</strong> (${rxLL[0].toFixed(2)}, ${rxLL[1].toFixed(2)})`, { direction: 'top', offset: [0, -10] })
-      .addTo(qthDxLayer);
+    if (state.showQTH) {
+      const qthLabel = state.txCallsign ? `QTH ${state.txCallsign}` : `QTH ${state.txGrid}`;
+      const qthPopup = `<div style="min-width:175px;font-size:12px;">
+        <strong>📍 ${qthLabel}</strong> (<code>${state.txGrid}</code>)
+        <button type="button" style="${btnStyle}" onclick="window.hfPulseClearQTH()">${msg.ctxClearQTH}</button>
+        ${state.showDX ? `<button type="button" style="${btnStyle}" onclick="window.hfPulseClearQTHDX()">${msg.ctxClearBoth}</button>` : ''}
+      </div>`;
+      qthMarker = L.marker(txLL, {
+        draggable: true,
+        icon: makePinIcon(qthLabel, 'qth-pin')
+      })
+        .bindTooltip(buildQTHTooltipHTML(txLL[0], txLL[1]), { direction: 'top', offset: [0, -10] })
+        .bindPopup(qthPopup)
+        .addTo(qthDxLayer);
 
-    qthMarker.on('dragend', () => {
-      const pos = qthMarker.getLatLng();
-      state.txGrid = latLonToGrid4(pos.lat, pos.lng);
-      qthMarker.setIcon(makePinIcon(`QTH ${state.txGrid}`, 'qth-pin'));
-      updateQTHTooltip();
-      triggerVOACAPRefresh();
-      refreshConcentricZones();
-    });
+      qthMarker.on('contextmenu', (ev) => {
+        if (ev.originalEvent) {
+          ev.originalEvent.preventDefault();
+          ev.originalEvent.stopPropagation();
+        }
+        qthMarker.openPopup();
+      });
 
-    dxMarker.on('dragend', () => {
-      const pos = dxMarker.getLatLng();
-      state.rxGrid = latLonToGrid4(pos.lat, pos.lng);
-      dxMarker.setIcon(makePinIcon(`DX ${state.rxGrid}`, 'dx-pin'));
-      dxMarker.setTooltipContent(`<strong>🎯 DX ${state.rxGrid}</strong> (${pos.lat.toFixed(2)}, ${pos.lng.toFixed(2)})`);
-      triggerVOACAPRefresh();
-    });
+      qthMarker.on('dragend', () => {
+        const pos = qthMarker.getLatLng();
+        state.txGrid = latLonToGrid4(pos.lat, pos.lng);
+        qthMarker.setIcon(makePinIcon(state.txCallsign ? `QTH ${state.txCallsign}` : `QTH ${state.txGrid}`, 'qth-pin'));
+        updateQTHTooltip();
+        triggerVOACAPRefresh();
+        refreshConcentricZones();
+      });
+    }
+
+    if (state.showDX) {
+      const dxLabel = state.rxCallsign ? `DX ${state.rxCallsign}` : `DX ${state.rxGrid}`;
+      const dxPopup = `<div style="min-width:175px;font-size:12px;">
+        <strong>🎯 ${dxLabel}</strong> (<code>${state.rxGrid}</code>)
+        <button type="button" style="${btnStyle}" onclick="window.hfPulseClearDX()">${msg.ctxClearDX}</button>
+        ${state.showQTH ? `<button type="button" style="${btnStyle}" onclick="window.hfPulseClearQTHDX()">${msg.ctxClearBoth}</button>` : ''}
+      </div>`;
+      dxMarker = L.marker([rxLL[0], rxLonAdj], {
+        draggable: true,
+        icon: makePinIcon(dxLabel, 'dx-pin')
+      })
+        .bindTooltip(`<strong>🎯 ${dxLabel}</strong> (${rxLL[0].toFixed(2)}, ${rxLL[1].toFixed(2)})`, { direction: 'top', offset: [0, -10] })
+        .bindPopup(dxPopup)
+        .addTo(qthDxLayer);
+
+      dxMarker.on('contextmenu', (ev) => {
+        if (ev.originalEvent) {
+          ev.originalEvent.preventDefault();
+          ev.originalEvent.stopPropagation();
+        }
+        dxMarker.openPopup();
+      });
+
+      dxMarker.on('dragend', () => {
+        const pos = dxMarker.getLatLng();
+        state.rxGrid = latLonToGrid4(pos.lat, pos.lng);
+        dxMarker.setIcon(makePinIcon(state.rxCallsign ? `DX ${state.rxCallsign}` : `DX ${state.rxGrid}`, 'dx-pin'));
+        dxMarker.setTooltipContent(`<strong>🎯 ${state.rxCallsign ? `DX ${state.rxCallsign}` : `DX ${state.rxGrid}`}</strong> (${pos.lat.toFixed(2)}, ${pos.lng.toFixed(2)})`);
+        triggerVOACAPRefresh();
+      });
+    }
   }
 
   function openDrawerWithHTMX(url) {
@@ -1055,6 +1218,8 @@
       const rx = document.getElementById('rxGridInput');
       if (tx && tx.value.trim().length >= 4) state.txGrid = tx.value.trim().toUpperCase().slice(0, 6);
       if (rx && rx.value.trim().length >= 4) state.rxGrid = rx.value.trim().toUpperCase().slice(0, 6);
+      state.showQTH = true;
+      state.showDX = true;
       state.showQTHDX = true;
       renderQTHDXPins();
       refreshConcentricZones();
@@ -1244,6 +1409,9 @@
     const grid = latLonToGrid4(lat, lon);
 
     const btnStyle = 'display:block;width:100%;text-align:left;background:#0f2038;color:#e6f1ff;border:1px solid rgba(82,160,235,0.3);border-radius:5px;padding:5px 8px;margin-top:4px;font-size:12px;cursor:pointer;';
+    const clearBtn = (state.showQTH || state.showDX)
+      ? `<button type="button" style="${btnStyle}border-color:rgba(244,63,94,0.45);color:#fda4af;" onclick="window.hfPulseClearQTHDX()">${msg.ctxClearBoth}</button>`
+      : '';
     const menuHTML = `
       <div style="min-width:220px;font-size:12px;">
         <div style="font-weight:700;margin-bottom:4px;color:#38bdf8;">📍 ${grid} (${lat.toFixed(2)}, ${lon.toFixed(2)})</div>
@@ -1251,6 +1419,7 @@
         <button type="button" style="${btnStyle}" onclick="window.hfPulseAddMobileAt(${lat}, ${lon}, 0)">${msg.ctxAddFixed}</button>
         <button type="button" style="${btnStyle}" onclick="window.hfPulseAddMobileAt(${lat}, ${lon}, 60)">${msg.ctxAddMobile}</button>
         <button type="button" style="${btnStyle}" onclick="window.hfPulseSetDX('${grid}')">${msg.ctxSetDX}</button>
+        ${clearBtn}
       </div>`;
 
     L.popup({ closeButton: true, minWidth: 215 })

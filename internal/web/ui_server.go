@@ -427,6 +427,18 @@ func (s *UIServer) handleVOACAPMatrix(w http.ResponseWriter, r *http.Request) {
 	if antenna == "" {
 		antenna = defaultAntenna
 	}
+	heightM := 0.0
+	if raw := strings.TrimSpace(q.Get("antenna_height_m")); raw != "" {
+		if v, err := strconv.ParseFloat(raw, 64); err == nil && v > 0 {
+			heightM = v
+		}
+	}
+	attenDB := 0.0
+	if raw := strings.TrimSpace(q.Get("attenuation_db")); raw != "" {
+		if v, err := strconv.ParseFloat(raw, 64); err == nil && v >= 0 {
+			attenDB = v
+		}
+	}
 	metric := strings.ToLower(strings.TrimSpace(q.Get("metric")))
 	if metric == "" {
 		metric = "rel"
@@ -435,17 +447,28 @@ func (s *UIServer) handleVOACAPMatrix(w http.ResponseWriter, r *http.Request) {
 	if mode == "" {
 		mode = "SSB"
 	}
+	tz := strings.ToLower(strings.TrimSpace(q.Get("tz")))
+	if tz != "jst" {
+		tz = "utc"
+	}
 
 	hours := make([]int, hoursPerDay)
 	for i := 0; i < hoursPerDay; i++ {
 		hours[i] = i
 	}
 	data := map[string]any{
-		"Hours":   hours,
-		"Metric":  metric,
-		"Mode":    mode,
-		"PowerW":  powerW,
-		"Antenna": antenna,
+		"Hours":          hours,
+		"Metric":         metric,
+		"Mode":           mode,
+		"TZ":             tz,
+		"TZSuffix":       "Z",
+		"PowerW":         powerW,
+		"Antenna":        antenna,
+		"AntennaHeightM": heightM,
+		"AttenuationDB":  attenDB,
+	}
+	if tz == "jst" {
+		data["TZSuffix"] = "J"
 	}
 
 	if s.deps.Predict == nil {
@@ -455,15 +478,32 @@ func (s *UIServer) handleVOACAPMatrix(w http.ResponseWriter, r *http.Request) {
 	}
 
 	mat, _, err := s.deps.Predict.Predict24h(r.Context(), domain.PredictionRequest{
-		TXGrid:      txGrid,
-		RXGrid:      rxGrid,
-		PowerW:      powerW,
-		Antenna:     antenna,
-		BandwidthHz: domain.BandwidthForMode(mode),
+		TXGrid:         txGrid,
+		RXGrid:         rxGrid,
+		PowerW:         powerW,
+		Antenna:        antenna,
+		AntennaHeightM: heightM,
+		AttenuationDB:  attenDB,
+		BandwidthHz:    domain.BandwidthForMode(mode),
 	})
 	if err != nil {
 		data["ErrorMsg"] = err.Error()
 	} else {
+		if tz == "jst" {
+			const jstOffsetHours = 9
+			mat.CurrentHour = (mat.CurrentHour + jstOffsetHours) % hoursPerDay
+			mat.BestHour24h = (mat.BestHour24h + jstOffsetHours) % hoursPerDay
+			for i := range mat.Rows {
+				reordered := make([]domain.HourlyCell, hoursPerDay)
+				for jstH := 0; jstH < hoursPerDay; jstH++ {
+					utcH := (jstH - jstOffsetHours + hoursPerDay) % hoursPerDay
+					cell := mat.Rows[i].Cells[utcH]
+					cell.HourUTC = jstH
+					reordered[jstH] = cell
+				}
+				mat.Rows[i].Cells = reordered
+			}
+		}
 		data["Matrix"] = &mat
 	}
 	s.renderPartial(w, r, "voacap_matrix.html", data)

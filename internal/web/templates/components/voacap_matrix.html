@@ -2,7 +2,7 @@
 <p class="badge bad">{{.ErrorMsg}}</p>
 {{else if .Matrix}}
 <div class="voacap-meta">
-  <span><strong>{{.Matrix.TXGrid}} ↔ {{.Matrix.RXGrid}}</strong> · {{printf "%.0f" .Matrix.DistanceKM}} km · Az {{printf "%.0f" .Matrix.BearingDeg}}° · SFI <strong>{{printf "%.0f" .Matrix.SpaceWeather.SFI}}</strong> · Kp <strong>{{printf "%.1f" .Matrix.SpaceWeather.KIndex}}</strong>{{if .Matrix.OptimalNow}} · <span class="badge good">★ {{t .Lang "optimal_now"}}: {{.Matrix.OptimalNow.Band}} ({{.Matrix.OptimalNow.ReliabilityPct}}%)</span>{{end}}{{if .Matrix.BestBand24h}} · <span class="badge">{{t .Lang "best_24h"}}: {{.Matrix.BestBand24h}} @ {{printf "%02d" .Matrix.BestHour24h}}Z</span>{{end}}</span>
+  <span><strong>{{.Matrix.TXGrid}} ↔ {{.Matrix.RXGrid}}</strong> · {{printf "%.0f" .Matrix.DistanceKM}} km · Az {{printf "%.0f" .Matrix.BearingDeg}}° · SFI <strong>{{printf "%.0f" .Matrix.SpaceWeather.SFI}}</strong> · Kp <strong>{{printf "%.1f" .Matrix.SpaceWeather.KIndex}}</strong>{{if .Matrix.OptimalNow}} · <span class="badge good">★ {{t .Lang "optimal_now"}}: {{.Matrix.OptimalNow.Band}} ({{.Matrix.OptimalNow.ReliabilityPct}}%)</span>{{end}}{{if .Matrix.BestBand24h}} · <span class="badge">{{t .Lang "best_24h"}}: {{.Matrix.BestBand24h}} @ {{printf "%02d" .Matrix.BestHour24h}}{{.TZSuffix}}</span>{{end}}</span>
   <form class="inline-form"
         hx-get="/ui/components/voacap-matrix"
         hx-target="#dockVoacapBody"
@@ -11,6 +11,12 @@
     <input type="hidden" name="rx_grid" value="{{.Matrix.RXGrid}}" />
     <input type="hidden" name="power_w" value="{{printf "%.0f" .PowerW}}" />
     <input type="hidden" name="antenna" value="{{.Antenna}}" />
+    {{if gt .AntennaHeightM 0.0}}<input type="hidden" name="antenna_height_m" value="{{printf "%.1f" .AntennaHeightM}}" />{{end}}
+    {{if gt .AttenuationDB 0.0}}<input type="hidden" name="attenuation_db" value="{{printf "%.1f" .AttenuationDB}}" />{{end}}
+    <select name="tz" onchange="this.form.requestSubmit()" aria-label="Time Zone">
+      <option value="utc"{{if ne .TZ "jst"}} selected{{end}}>UTC (00Z–23Z)</option>
+      <option value="jst"{{if eq .TZ "jst"}} selected{{end}}>JST (00J–23J)</option>
+    </select>
     <select name="metric" onchange="this.form.requestSubmit()" aria-label="Display Metric">
       <option value="rel"{{if eq .Metric "rel"}} selected{{end}}>REL (%)</option>
       <option value="snr"{{if eq .Metric "snr"}} selected{{end}}>S/N (dB)</option>
@@ -43,7 +49,7 @@
       <tr>
         <th class="band-col">{{t .Lang "band_mhz"}}</th>
         {{range .Hours}}
-        <th class="{{if eq . $.Matrix.CurrentHour}}now-col{{end}}">{{printf "%02d" .}}Z</th>
+        <th class="{{if eq . $.Matrix.CurrentHour}}now-col{{end}}">{{printf "%02d" .}}{{$.TZSuffix}}</th>
         {{end}}
       </tr>
     </thead>
@@ -53,7 +59,7 @@
         <td class="band-col"><strong>{{.Band}}</strong> <span class="muted-note">{{printf "%.1f" .FreqMHz}}</span></td>
         {{range .Cells}}
         <td class="vcell cell-{{.Tier}}{{if eq .HourUTC $.Matrix.CurrentHour}} now-col{{end}}"
-            title="{{.HourUTC}}:00 UTC — REL {{.ReliabilityPct}}% | S/N {{printf "%.1f" .SNR}} dB | C/N {{printf "%.1f" .CNdB}} dB | E {{printf "%.1f" .FieldStrengthDBuVm}} dBµV/m | {{.SMeter}} ({{printf "%.0f" .RxPowerDBm}} dBm)">
+            title="{{printf "%02d" .HourUTC}}:00 {{if eq $.TZ "jst"}}JST{{else}}UTC{{end}} — REL {{.ReliabilityPct}}% | S/N {{printf "%.1f" .SNR}} dB | C/N {{printf "%.1f" .CNdB}} dB | E {{printf "%.1f" .FieldStrengthDBuVm}} dBµV/m | {{.SMeter}} ({{printf "%.0f" .RxPowerDBm}} dBm)">
           {{if eq $.Metric "snr"}}{{printf "%.0f" .SNR}}{{else if eq $.Metric "cn"}}{{printf "%.0f" .CNdB}}{{else if eq $.Metric "field"}}{{printf "%.0f" .FieldStrengthDBuVm}}{{else if eq $.Metric "smeter"}}{{.SMeter}}{{else}}{{.ReliabilityPct}}{{end}}
         </td>
         {{end}}
