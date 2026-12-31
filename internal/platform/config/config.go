@@ -53,6 +53,7 @@ type Config struct {
 	TileAttribution  string
 	TileMBTilesPath  string
 	TileDir          string
+	WebDevDir        string
 
 	// Connectors
 	NOAASWPC    ConnectorConfig
@@ -93,6 +94,7 @@ func Load() Config {
 		TileAttribution:  os.Getenv("HF_PULSE_TILE_ATTRIBUTION"),
 		TileMBTilesPath:  os.Getenv("HF_PULSE_TILE_MBTILES"),
 		TileDir:          os.Getenv("HF_PULSE_TILE_DIR"),
+		WebDevDir:        os.Getenv("HF_PULSE_WEB_DEV_DIR"),
 
 		NOAASWPC: ConnectorConfig{
 			Enabled:         getBool("HF_PULSE_NOAA_ENABLED", true),

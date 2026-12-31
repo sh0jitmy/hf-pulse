@@ -102,6 +102,7 @@ func main() {
 		Status:          statusSvc,
 		TileURL:         tileURL,
 		TileAttribution: cfg.TileAttribution,
+		DevDir:          cfg.WebDevDir,
 	})
 	if err != nil {
 		logger.Error("failed to initialize htmx ui server", "err", err)

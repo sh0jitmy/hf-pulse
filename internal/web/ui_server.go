@@ -25,6 +25,7 @@ import (
 	"html/template"
 	"io/fs"
 	"net/http"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
@@ -62,12 +63,14 @@ type Dependencies struct {
 	Status          *status.Service
 	TileURL         string
 	TileAttribution string
+	DevDir          string // Optional local path (e.g. "internal/web") for live template & static reload without rebuild
 }
 
 // UIServer serves the SSR Radar dashboard, embedded static assets, and HTMX HTML partials.
 type UIServer struct {
 	deps      Dependencies
 	mux       *http.ServeMux
+	funcMap   template.FuncMap
 	pageTmpl  *template.Template
 	partTmpls map[string]*template.Template
 }
@@ -126,6 +129,7 @@ func NewUIServer(deps Dependencies) (*UIServer, error) {
 	s := &UIServer{
 		deps:      deps,
 		mux:       http.NewServeMux(),
+		funcMap:   funcMap,
 		pageTmpl:  pageTmpl,
 		partTmpls: partTmpls,
 	}
@@ -139,8 +143,14 @@ func (s *UIServer) Handler() http.Handler {
 }
 
 func (s *UIServer) registerRoutes() {
-	subStatic, err := fs.Sub(assetsFS, "static")
-	if err == nil {
+	if s.deps.DevDir != "" {
+		staticDir := filepath.Join(s.deps.DevDir, "static")
+		fsHandler := http.StripPrefix("/static/", http.FileServer(http.Dir(staticDir)))
+		s.mux.Handle("GET /static/", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Cache-Control", "no-store")
+			fsHandler.ServeHTTP(w, r)
+		}))
+	} else if subStatic, err := fs.Sub(assetsFS, "static"); err == nil {
 		s.mux.Handle("GET /static/", http.StripPrefix("/static/", http.FileServer(http.FS(subStatic))))
 	}
 
@@ -192,6 +202,18 @@ func (s *UIServer) handleIndex(w http.ResponseWriter, r *http.Request) {
 		InitialSpaceWeather: sw,
 		InitialDegraded:     degraded,
 		InitialLastSpotAge:  ageLabel,
+	}
+	if s.deps.DevDir != "" {
+		t, err := template.New("layout").Funcs(s.funcMap).ParseFiles(
+			filepath.Join(s.deps.DevDir, "templates", "layout.html"),
+			filepath.Join(s.deps.DevDir, "templates", "radar.html"),
+		)
+		if err != nil {
+			http.Error(w, "dev template parse error: "+err.Error(), http.StatusInternalServerError)
+			return
+		}
+		s.renderTemplate(w, t, "layout", data)
+		return
 	}
 	s.renderTemplate(w, s.pageTmpl, "layout", data)
 }
@@ -767,15 +789,26 @@ func buildSolarSVGPolylines(history []domain.SpaceWeather, forecast []domain.Sol
 }
 
 func (s *UIServer) renderPartial(w http.ResponseWriter, r *http.Request, name string, data map[string]any) {
-	tmpl, ok := s.partTmpls[name]
-	if !ok {
-		http.Error(w, "template not found", http.StatusInternalServerError)
-		return
-	}
 	if data != nil {
 		if _, exists := data["Lang"]; !exists {
 			data["Lang"] = DetectLang(r)
 		}
+	}
+	if s.deps.DevDir != "" {
+		t, err := template.New(name).Funcs(s.funcMap).ParseFiles(
+			filepath.Join(s.deps.DevDir, "templates", "components", name),
+		)
+		if err != nil {
+			http.Error(w, "dev partial parse error: "+err.Error(), http.StatusInternalServerError)
+			return
+		}
+		s.renderTemplate(w, t, name, data)
+		return
+	}
+	tmpl, ok := s.partTmpls[name]
+	if !ok {
+		http.Error(w, "template not found", http.StatusInternalServerError)
+		return
 	}
 	s.renderTemplate(w, tmpl, name, data)
 }

@@ -264,3 +264,24 @@ func TestExportStaticSiteSSG(t *testing.T) {
 		assert.Positive(t, info.Size())
 	}
 }
+
+func TestDevDirLiveReloadMode(t *testing.T) {
+	t.Parallel()
+	uiSrv, err := web.NewUIServer(web.Dependencies{
+		DevDir: ".",
+	})
+	require.NoError(t, err)
+	ts := httptest.NewServer(uiSrv.Handler())
+	t.Cleanup(ts.Close)
+
+	resp, err := ts.Client().Get(ts.URL + "/")
+	require.NoError(t, err)
+	defer func() { _ = resp.Body.Close() }()
+	assert.Equal(t, http.StatusOK, resp.StatusCode)
+
+	cssResp, err := ts.Client().Get(ts.URL + "/static/css/radar.css")
+	require.NoError(t, err)
+	defer func() { _ = cssResp.Body.Close() }()
+	assert.Equal(t, http.StatusOK, cssResp.StatusCode)
+	assert.Equal(t, "no-store", cssResp.Header.Get("Cache-Control"))
+}
