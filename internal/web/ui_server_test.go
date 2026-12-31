@@ -195,12 +195,12 @@ func TestHTMXRadarPagesAndPartials(t *testing.T) {
 		{
 			name:     "Mobile Coverage Footprint Simulator Partial (HF-IP 24kHz)",
 			path:     "/ui/components/mobile-sim?callsign=JA1MOB/M&lat=35.65&lon=139.75&freq_khz=7074&power_w=50&antenna=whip&antenna_height_m=2.5&attenuation_db=3.0&mode=HFIP24",
-			contains: []string{"Mobile Coverage Footprint Simulator", "Coverage Footprint", "7074.0 kHz", "HF-IP 24 kHz", "24.0 kHz"},
+			contains: []string{"Mobile Coverage Footprint Simulator", "Coverage Footprint", "Simulated Mobile Stations", "Right-click any point on map", "7074.0 kHz", "HF-IP 24 kHz", "24.0 kHz"},
 		},
 		{
 			name:     "Japanese Mobile Coverage Footprint Simulator (?lang=ja)",
 			path:     "/ui/components/mobile-sim?lang=ja&lat=35.65&lon=139.75&mode=HFIP48",
-			contains: []string{"移動局 覆域(カバレッジ)シミュレーター", "覆域 (カバレッジ) サマリー", "HF-IP 48 kHz"},
+			contains: []string{"移動局 覆域(カバレッジ)シミュレーター", "覆域 (カバレッジ) サマリー", "シミュレート中の移動局一覧", "右クリックして配置", "HF-IP 48 kHz"},
 		},
 		{
 			name:     "SSN ML Forecast Partial (Ridge ML)",

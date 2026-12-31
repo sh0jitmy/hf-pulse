@@ -26,6 +26,9 @@
       expand: 'Expand',
       openMobileSim: 'Open in Simulator',
       mobileSaved: 'Saved mobile station to map:',
+      showCoverage: 'Show',
+      deleteBtn: 'Del',
+      noMobiles: 'No mobile stations saved yet. Right-click the map to place one.',
       importedPrefix: 'Imported ',
       importedSuffix: ' JP HF broadcast station(s) into map.'
     },
@@ -40,6 +43,9 @@
       expand: '展開',
       openMobileSim: 'シミュレーターで開く',
       mobileSaved: '移動局を地図に保存しました:',
+      showCoverage: '覆域表示',
+      deleteBtn: '削除',
+      noMobiles: '登録された移動局がありません。地図上で右クリックして配置してください。',
       importedPrefix: '日本のHF放送局を ',
       importedSuffix: ' 件取り込み地図に反映しました。'
     }
@@ -56,6 +62,7 @@
     paths: [],
     density: [],
     nodes: [],
+    mobiles: [],
     worldGeoJSON: null
   };
 
@@ -568,14 +575,72 @@
     map.closePopup();
   };
 
+  window.hfPulseDeleteMobile = async function (id) {
+    if (!id) return;
+    try {
+      const res = await fetch('/v1/mobiles/' + encodeURIComponent(id), { method: 'DELETE' });
+      if (res.ok) {
+        loadMobileStations();
+      }
+    } catch (_err) {
+      // Ignore transient errors
+    }
+  };
+
+  function renderMobileStationList() {
+    const container = document.getElementById('mobileStationList');
+    if (!container) return;
+    const mobiles = state.mobiles || [];
+    if (!mobiles.length) {
+      container.innerHTML = `<p class="muted-note">${msg.noMobiles}</p>`;
+      return;
+    }
+    const meta = document.getElementById('mobileCoverageMeta');
+    const activeCall = meta ? (meta.dataset.callsign || '').toUpperCase() : '';
+
+    let html = `<table class="band-table"><thead><tr>
+      <th>Call</th><th>Grid / Pos</th><th>kHz</th><th>W</th><th>Ant (H/Att)</th><th>Mode</th><th></th>
+    </tr></thead><tbody>`;
+    for (const m of mobiles) {
+      const qs = new URLSearchParams({
+        callsign: m.callsign || '',
+        lat: String(m.lat || 35.65),
+        lon: String(m.lon || 139.75),
+        freq_khz: String(m.freq_khz || 7074),
+        power_w: String(m.power_w || 50),
+        antenna: m.antenna || 'whip',
+        antenna_height_m: String(m.antenna_height_m || 2.5),
+        attenuation_db: String(m.attenuation_db || 0),
+        mode: m.mode || 'HFIP12'
+      }).toString();
+      const isActive = (m.callsign || '').toUpperCase() === activeCall;
+      html += `<tr style="${isActive ? 'background:rgba(34,197,94,0.16);' : ''}">
+        <td><strong>🚗 ${m.callsign}</strong></td>
+        <td><code>${m.grid}</code> (${Number(m.lat).toFixed(2)}, ${Number(m.lon).toFixed(2)})</td>
+        <td>${Number(m.freq_khz).toFixed(1)}</td>
+        <td>${Number(m.power_w).toFixed(0)}W</td>
+        <td>${m.antenna} (${m.antenna_height_m}m / ${m.attenuation_db}dB)</td>
+        <td><span class="badge">${m.mode}</span></td>
+        <td style="white-space:nowrap;">
+          <button type="button" onclick="window.hfPulseOpenMobileSim('${qs}')" style="background:#22c55e;color:#04101d;border:none;border-radius:4px;padding:2px 6px;font-size:11px;font-weight:700;cursor:pointer;">${msg.showCoverage}</button>
+          <button type="button" onclick="window.hfPulseDeleteMobile('${m.id}')" style="background:rgba(244,63,94,0.2);color:#fda4af;border:1px solid rgba(244,63,94,0.4);border-radius:4px;padding:2px 6px;font-size:11px;cursor:pointer;margin-left:3px;">${msg.deleteBtn}</button>
+        </td>
+      </tr>`;
+    }
+    html += '</tbody></table>';
+    container.innerHTML = html;
+  }
+
   async function loadMobileStations() {
     mobileLayer.clearLayers();
-    if (!isChecked('layerMobiles')) return;
     try {
       const res = await fetch('/v1/mobiles');
       if (!res.ok) return;
       const data = await res.json();
       const mobiles = data.mobiles || [];
+      state.mobiles = mobiles;
+      renderMobileStationList();
+      if (!isChecked('layerMobiles')) return;
       for (const m of mobiles) {
         const qs = new URLSearchParams({
           callsign: m.callsign || '',
@@ -941,22 +1006,36 @@
       if (drawer) drawer.classList.add('open');
     }
     if (ev.detail && ev.detail.target && ev.detail.target.id === 'dockMobileBody') {
+      renderMobileStationList();
       renderMobileCoverageFromMeta();
     }
   });
 
-  // Click anywhere on the map while the Mobile Coverage tab is active to move the mobile station & recalculate coverage.
-  map.on('click', (ev) => {
-    const dockMobile = document.getElementById('dockMobile');
-    if (!dockMobile || !dockMobile.classList.contains('active')) return;
+  // Right-click anywhere on the map to place a mobile station at that coordinate & compute its coverage footprint.
+  map.on('contextmenu', (ev) => {
+    if (ev.originalEvent) ev.originalEvent.preventDefault();
+    const normLon = ((ev.latlng.lng + 180) % 360 + 360) % 360 - 180;
+    const latStr = ev.latlng.lat.toFixed(4);
+    const lonStr = normLon.toFixed(4);
+
+    const mobileTab = document.querySelector('.dock-tab[data-tab="mobile"]');
+    if (mobileTab && !mobileTab.classList.contains('active')) {
+      mobileTab.click();
+    }
+
     const latEl = document.getElementById('mobLatInput');
     const lonEl = document.getElementById('mobLonInput');
     const form = document.getElementById('mobileSimForm');
-    if (!latEl || !lonEl || !form) return;
-    const normLon = ((ev.latlng.lng + 180) % 360 + 360) % 360 - 180;
-    latEl.value = ev.latlng.lat.toFixed(4);
-    lonEl.value = normLon.toFixed(4);
-    form.requestSubmit();
+    if (latEl && lonEl && form) {
+      latEl.value = latStr;
+      lonEl.value = lonStr;
+      form.requestSubmit();
+    } else if (window.htmx) {
+      window.htmx.ajax('GET', `/ui/components/mobile-sim?lat=${latStr}&lon=${lonStr}`, {
+        target: '#dockMobileBody',
+        swap: 'innerHTML'
+      });
+    }
   });
 
   map.on('zoomend', refreshMapData);
