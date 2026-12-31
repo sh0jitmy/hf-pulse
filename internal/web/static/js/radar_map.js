@@ -924,6 +924,13 @@
             Ant: ${m.antenna} (${m.antenna_height_m}m) · Atten: ${m.attenuation_db} dB
           </div>`;
 
+        const dotIcon = L.divIcon({
+          className: '',
+          html: `<div style="width:14px;height:14px;border-radius:50%;background:${markerColor};border:2px solid #ffffff;box-shadow:0 0 6px ${markerColor};cursor:grab;"></div>`,
+          iconSize: [14, 14],
+          iconAnchor: [7, 7]
+        });
+
         for (const lonShift of [0, 360]) {
           if (!isFixed) {
             const rad = (hdg * Math.PI) / 180;
@@ -936,16 +943,75 @@
               opacity: 0.85
             }).addTo(mobileLayer);
           }
-          L.circleMarker([m.lat, m.lon + lonShift], {
-            radius: 6.5,
-            color: '#ffffff',
-            weight: 1.6,
-            fillColor: markerColor,
-            fillOpacity: 0.95
+          const mk = L.marker([m.lat, m.lon + lonShift], {
+            draggable: true,
+            icon: dotIcon
           })
-            .bindTooltip(mobTooltipHTML, { direction: 'top', offset: [0, -6] })
+            .bindTooltip(mobTooltipHTML, { direction: 'top', offset: [0, -8] })
             .bindPopup(popupHTML)
             .addTo(mobileLayer);
+
+          mk.on('dragend', async () => {
+            const pos = mk.getLatLng();
+            const clampedLat = Math.max(-85, Math.min(85, pos.lat));
+            const normLon = ((pos.lng + 180) % 360 + 360) % 360 - 180;
+            const updatedPayload = {
+              id: m.id,
+              callsign: m.callsign,
+              name: m.name || '',
+              vehicle_type: m.vehicle_type || (isFixed ? 'fixed' : 'vehicle'),
+              lat: clampedLat,
+              lon: normLon,
+              freq_khz: m.freq_khz || 7074,
+              power_w: m.power_w || 50,
+              antenna: m.antenna || 'whip',
+              antenna_height_m: m.antenna_height_m || 2.5,
+              attenuation_db: m.attenuation_db || 0,
+              heading_deg: hdg,
+              speed_kmh: spd,
+              mode: m.mode || 'HFIP12'
+            };
+            try {
+              const ures = await fetch('/v1/mobiles', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(updatedPayload)
+              });
+              if (ures.ok) {
+                const saved = await ures.json();
+                const callUp = (saved.callsign || '').toUpperCase();
+                if (state.showQTH && state.txCallsign && state.txCallsign.toUpperCase() === callUp) {
+                  state.txLat = saved.lat;
+                  state.txLon = saved.lon;
+                  state.txGrid = saved.grid;
+                  renderQTHDXPins();
+                  triggerVOACAPRefresh();
+                  refreshConcentricZones();
+                }
+                if (state.showDX && state.rxCallsign && state.rxCallsign.toUpperCase() === callUp) {
+                  state.rxLat = saved.lat;
+                  state.rxLon = saved.lon;
+                  state.rxGrid = saved.grid;
+                  renderQTHDXPins();
+                  triggerVOACAPRefresh();
+                }
+                const meta = document.getElementById('mobileCoverageMeta');
+                if (meta && (meta.dataset.callsign || '').toUpperCase() === callUp) {
+                  const latEl = document.getElementById('mobLatInput');
+                  const lonEl = document.getElementById('mobLonInput');
+                  const form = document.getElementById('mobileSimForm');
+                  if (latEl && lonEl && form) {
+                    latEl.value = saved.lat.toFixed(4);
+                    lonEl.value = saved.lon.toFixed(4);
+                    form.requestSubmit();
+                  }
+                }
+                loadMobileStations();
+              }
+            } catch (_err) {
+              // Ignore transient errors
+            }
+          });
         }
       }
     } catch (_err) {
