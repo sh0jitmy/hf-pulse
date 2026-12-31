@@ -71,6 +71,7 @@
     theme: 'dark',
     txGrid: 'PM95',
     rxGrid: 'CM87',
+    showQTHDX: false,
     paths: [],
     density: [],
     nodes: [],
@@ -287,7 +288,7 @@
   // Concentric HF Propagation Zones (Ground wave -> Skip/Dead zone -> 1-hop -> 2-hop Skywave)
   async function refreshConcentricZones() {
     zoneLayer.clearLayers();
-    if (!isChecked('layerZones')) return;
+    if (!state.showQTHDX || !isChecked('layerZones')) return;
     const band = state.band || '20m';
     const pw = document.getElementById('powerInput');
     const qs = new URLSearchParams({
@@ -416,6 +417,7 @@
   window.hfPulseSetTX = function (grid, powerW) {
     if (!grid || grid.length < 4) return;
     state.txGrid = grid.toUpperCase().slice(0, 6);
+    state.showQTHDX = true;
     const pwrInput = document.querySelector('#voacapQuickForm input[name="power_w"]');
     if (pwrInput && powerW > 0) pwrInput.value = String(Math.round(powerW));
     renderQTHDXPins();
@@ -427,6 +429,7 @@
   window.hfPulseSetDX = function (grid) {
     if (!grid || grid.length < 4) return;
     state.rxGrid = grid.toUpperCase().slice(0, 6);
+    state.showQTHDX = true;
     renderQTHDXPins();
     triggerVOACAPRefresh();
     map.closePopup();
@@ -824,6 +827,7 @@
 
   function renderQTHDXPins() {
     qthDxLayer.clearLayers();
+    if (!state.showQTHDX) return;
     const txLL = gridToLatLon(state.txGrid) || [35.5, 139.0];
     const rxLL = gridToLatLon(state.rxGrid) || [37.5, -123.0];
 
@@ -1050,7 +1054,9 @@
       const rx = document.getElementById('rxGridInput');
       if (tx && tx.value.trim().length >= 4) state.txGrid = tx.value.trim().toUpperCase().slice(0, 6);
       if (rx && rx.value.trim().length >= 4) state.rxGrid = rx.value.trim().toUpperCase().slice(0, 6);
+      state.showQTHDX = true;
       renderQTHDXPins();
+      refreshConcentricZones();
     });
   }
 
@@ -1262,8 +1268,6 @@
   loadWorldBasemap();
   renderTerminator();
   renderMaidenheadGrid();
-  renderQTHDXPins();
-  refreshConcentricZones();
   loadReferenceStations();
   loadMobileStations();
   refreshMapData();
