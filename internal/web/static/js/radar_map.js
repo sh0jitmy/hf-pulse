@@ -594,12 +594,13 @@
 
       pin.on('dragend', () => {
         const pos = pin.getLatLng();
-        let normLon = ((pos.lng + 180) % 360 + 360) % 360 - 180;
+        const clampedLat = Math.max(-85, Math.min(85, pos.lat));
+        const normLon = ((pos.lng + 180) % 360 + 360) % 360 - 180;
         const latEl = document.getElementById('mobLatInput');
         const lonEl = document.getElementById('mobLonInput');
         const form = document.getElementById('mobileSimForm');
         if (latEl && lonEl && form) {
-          latEl.value = pos.lat.toFixed(4);
+          latEl.value = clampedLat.toFixed(4);
           lonEl.value = normLon.toFixed(4);
           form.requestSubmit();
         }
