@@ -89,6 +89,10 @@
       <div style="display:flex;align-items:flex-end;">
         <button type="button" style="width:100%;" onclick="window.hfPulseSaveMobile && window.hfPulseSaveMobile(this.form)">{{t .Lang "mobile_save_map"}}</button>
       </div>
+      <div style="display:flex;align-items:flex-end;gap:4px;">
+        <button type="button" style="width:50%;background:#0ea5e9;color:#04101d;font-weight:700;" onclick="window.hfPulseAssignFormTo24h && window.hfPulseAssignFormTo24h('qth', this.form)">QTH</button>
+        <button type="button" style="width:50%;background:#f59e0b;color:#04101d;font-weight:700;" onclick="window.hfPulseAssignFormTo24h && window.hfPulseAssignFormTo24h('dx', this.form)">DX</button>
+      </div>
     </form>
     <div id="mobileSaveStatus" class="muted-note" style="margin-bottom:6px;"></div>
 

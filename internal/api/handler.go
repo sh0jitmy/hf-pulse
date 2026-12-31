@@ -532,7 +532,17 @@ func (s *Server) handleUpsertMobile(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if strings.TrimSpace(m.ID) == "" {
-		m.ID = "mob-" + strings.ToLower(strings.ReplaceAll(m.Callsign, "/", "-"))
+		s.mobilesMu.RLock()
+		for id, existing := range s.mobiles {
+			if strings.EqualFold(existing.Callsign, m.Callsign) {
+				m.ID = id
+				break
+			}
+		}
+		s.mobilesMu.RUnlock()
+		if m.ID == "" {
+			m.ID = "mob-" + strings.ToLower(strings.ReplaceAll(m.Callsign, "/", "-"))
+		}
 	}
 	if m.Grid != "" {
 		if lat, lon, err := domain.GridToLatLon(m.Grid); err == nil {

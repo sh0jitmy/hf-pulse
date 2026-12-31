@@ -85,6 +85,10 @@
     theme: 'dark',
     txGrid: 'PM95',
     rxGrid: 'CM87',
+    txLat: null,
+    txLon: null,
+    rxLat: null,
+    rxLon: null,
     txCallsign: '',
     rxCallsign: '',
     txHeightM: 0,
@@ -445,6 +449,8 @@
   window.hfPulseClearQTH = function () {
     state.showQTH = false;
     state.txCallsign = '';
+    state.txLat = null;
+    state.txLon = null;
     state.txHeightM = 0;
     state.txAttenDB = 0;
     state.showQTHDX = state.showDX;
@@ -457,6 +463,8 @@
   window.hfPulseClearDX = function () {
     state.showDX = false;
     state.rxCallsign = '';
+    state.rxLat = null;
+    state.rxLon = null;
     state.showQTHDX = state.showQTH;
     map.closePopup();
     renderQTHDXPins();
@@ -469,6 +477,10 @@
     state.showQTHDX = false;
     state.txCallsign = '';
     state.rxCallsign = '';
+    state.txLat = null;
+    state.txLon = null;
+    state.rxLat = null;
+    state.rxLon = null;
     state.txHeightM = 0;
     state.txAttenDB = 0;
     map.closePopup();
@@ -477,9 +489,32 @@
     renderMobileStationList();
   };
 
-  window.hfPulseAssignStationTo24h = function (role, callsign, grid, powerW, antenna, heightM, attenDB, mode) {
+  window.hfPulseAssignFormTo24h = function (role, form) {
+    if (!form) return;
+    const fd = new FormData(form);
+    const lat = Number(fd.get('lat')) || 35.65;
+    const lon = Number(fd.get('lon')) || 139.75;
+    const grid = latLonToGrid4(lat, lon);
+    window.hfPulseAssignStationTo24h(
+      role,
+      String(fd.get('callsign') || '').trim(),
+      grid,
+      Number(fd.get('power_w')) || 50,
+      String(fd.get('antenna') || 'whip'),
+      Number(fd.get('antenna_height_m')) || 2.5,
+      Number(fd.get('attenuation_db')) || 0,
+      String(fd.get('mode') || 'HFIP12'),
+      lat,
+      lon
+    );
+  };
+
+  window.hfPulseAssignStationTo24h = function (role, callsign, grid, powerW, antenna, heightM, attenDB, mode, lat, lon) {
     map.closePopup();
-    const normGrid = (grid || 'PM95').toUpperCase().slice(0, 6);
+    const hasLatLon = typeof lat === 'number' && typeof lon === 'number' && !Number.isNaN(lat) && !Number.isNaN(lon);
+    const normGrid = (grid && grid.length >= 4)
+      ? grid.toUpperCase().slice(0, 6)
+      : (hasLatLon ? latLonToGrid4(lat, lon) : 'PM95');
     if (role === 'qth') {
       if (state.showQTH && state.txCallsign && state.txCallsign === callsign) {
         window.hfPulseClearQTH();
@@ -487,10 +522,14 @@
       }
       state.txGrid = normGrid;
       state.txCallsign = callsign || '';
+      state.txLat = hasLatLon ? lat : null;
+      state.txLon = hasLatLon ? lon : null;
       state.txHeightM = Number(heightM) || 0;
       state.txAttenDB = Number(attenDB) || 0;
       state.showQTH = true;
       state.showQTHDX = true;
+      const txInput = document.getElementById('txGridInput');
+      if (txInput) txInput.value = state.txGrid;
       const pwrInput = document.getElementById('powerInput');
       if (pwrInput && powerW > 0) pwrInput.value = String(Math.round(powerW));
       const antInput = document.getElementById('antennaInput');
@@ -508,8 +547,12 @@
       }
       state.rxGrid = normGrid;
       state.rxCallsign = callsign || '';
+      state.rxLat = hasLatLon ? lat : null;
+      state.rxLon = hasLatLon ? lon : null;
       state.showDX = true;
       state.showQTHDX = true;
+      const rxInput = document.getElementById('rxGridInput');
+      if (rxInput) rxInput.value = state.rxGrid;
     }
     const voacapTab = document.querySelector('.dock-tab[data-tab="voacap"]');
     if (voacapTab && !voacapTab.classList.contains('active')) {
@@ -518,7 +561,7 @@
     renderQTHDXPins();
     triggerVOACAPRefresh();
     refreshConcentricZones();
-    renderMobileStationList();
+    loadMobileStations();
   };
 
   window.hfPulseSetTX = function (grid, powerW) {
@@ -703,7 +746,7 @@
         .bindTooltip(pinTooltipHTML, { direction: 'top', offset: [0, -10] })
         .addTo(mobileCoverageLayer);
 
-      pin.on('dragend', () => {
+      pin.on('dragend', async () => {
         const pos = pin.getLatLng();
         const clampedLat = Math.max(-85, Math.min(85, pos.lat));
         const normLon = ((pos.lng + 180) % 360 + 360) % 360 - 180;
@@ -713,6 +756,23 @@
         if (latEl && lonEl && form) {
           latEl.value = clampedLat.toFixed(4);
           lonEl.value = normLon.toFixed(4);
+          const fd = new FormData(form);
+          const call = String(fd.get('callsign') || '').trim().toUpperCase();
+          if (call && (state.mobiles || []).some((m) => (m.callsign || '').toUpperCase() === call)) {
+            await window.hfPulseSaveMobile(form);
+          }
+          if (state.showQTH && state.txCallsign && state.txCallsign.toUpperCase() === call) {
+            state.txLat = clampedLat;
+            state.txLon = normLon;
+            state.txGrid = latLonToGrid4(clampedLat, normLon);
+            triggerVOACAPRefresh();
+          }
+          if (state.showDX && state.rxCallsign && state.rxCallsign.toUpperCase() === call) {
+            state.rxLat = clampedLat;
+            state.rxLon = normLon;
+            state.rxGrid = latLonToGrid4(clampedLat, normLon);
+            triggerVOACAPRefresh();
+          }
           form.requestSubmit();
         }
       });
@@ -797,8 +857,8 @@
         <td><span class="badge">${m.mode}</span></td>
         <td style="white-space:nowrap;">
           <button type="button" onclick="window.hfPulseOpenMobileSim('${qs}')" style="background:#22c55e;color:#04101d;border:none;border-radius:4px;padding:2px 6px;font-size:11px;font-weight:700;cursor:pointer;">${msg.showCoverage}</button>
-          <button type="button" onclick="window.hfPulseAssignStationTo24h('qth','${safeCall}','${m.grid}',${Number(m.power_w) || 50},'${safeAnt}',${Number(m.antenna_height_m) || 2.5},${Number(m.attenuation_db) || 0},'${safeMode}')" style="background:${isQTH ? '#f43f5e' : '#0ea5e9'};color:#04101d;border:none;border-radius:4px;padding:2px 6px;font-size:11px;font-weight:700;cursor:pointer;margin-left:3px;">${isQTH ? msg.clearQTHBtn : msg.setAsQTH}</button>
-          <button type="button" onclick="window.hfPulseAssignStationTo24h('dx','${safeCall}','${m.grid}',0,'',0,0,'')" style="background:${isDX ? '#f43f5e' : '#f59e0b'};color:#04101d;border:none;border-radius:4px;padding:2px 6px;font-size:11px;font-weight:700;cursor:pointer;margin-left:3px;">${isDX ? msg.clearDXBtn : msg.setAsDX}</button>
+          <button type="button" onclick="window.hfPulseAssignStationTo24h('qth','${safeCall}','${m.grid}',${Number(m.power_w) || 50},'${safeAnt}',${Number(m.antenna_height_m) || 2.5},${Number(m.attenuation_db) || 0},'${safeMode}',${Number(m.lat)},${Number(m.lon)})" style="background:${isQTH ? '#f43f5e' : '#0ea5e9'};color:#04101d;border:none;border-radius:4px;padding:2px 6px;font-size:11px;font-weight:700;cursor:pointer;margin-left:3px;">${isQTH ? msg.clearQTHBtn : msg.setAsQTH}</button>
+          <button type="button" onclick="window.hfPulseAssignStationTo24h('dx','${safeCall}','${m.grid}',0,'',0,0,'',${Number(m.lat)},${Number(m.lon)})" style="background:${isDX ? '#f43f5e' : '#f59e0b'};color:#04101d;border:none;border-radius:4px;padding:2px 6px;font-size:11px;font-weight:700;cursor:pointer;margin-left:3px;">${isDX ? msg.clearDXBtn : msg.setAsDX}</button>
           <button type="button" onclick="window.hfPulseDeleteMobile('${m.id}')" style="background:rgba(244,63,94,0.2);color:#fda4af;border:1px solid rgba(244,63,94,0.4);border-radius:4px;padding:2px 6px;font-size:11px;cursor:pointer;margin-left:3px;">${msg.deleteBtn}</button>
         </td>
       </tr>`;
@@ -852,8 +912,8 @@
             <span style="color:#64748b;">${m.mode} · Atten ${m.attenuation_db} dB</span><br/>
             <div style="margin-top:6px;display:flex;gap:5px;flex-wrap:wrap;">
               <button type="button" onclick="window.hfPulseOpenMobileSim('${qs}')" style="background:${markerColor};color:#04101d;border:none;border-radius:4px;padding:3px 7px;font-weight:700;cursor:pointer;">${msg.openMobileSim}</button>
-              <button type="button" onclick="window.hfPulseAssignStationTo24h('qth','${safeCall}','${m.grid}',${Number(m.power_w) || 50},'${safeAnt}',${Number(m.antenna_height_m) || 2.5},${Number(m.attenuation_db) || 0},'${safeMode}')" style="background:${isQTH ? '#f43f5e' : '#0ea5e9'};color:#04101d;border:none;border-radius:4px;padding:3px 7px;font-weight:700;cursor:pointer;">${isQTH ? msg.clearQTHBtn : msg.setAsQTH}</button>
-              <button type="button" onclick="window.hfPulseAssignStationTo24h('dx','${safeCall}','${m.grid}',0,'',0,0,'')" style="background:${isDX ? '#f43f5e' : '#f59e0b'};color:#04101d;border:none;border-radius:4px;padding:3px 7px;font-weight:700;cursor:pointer;">${isDX ? msg.clearDXBtn : msg.setAsDX}</button>
+              <button type="button" onclick="window.hfPulseAssignStationTo24h('qth','${safeCall}','${m.grid}',${Number(m.power_w) || 50},'${safeAnt}',${Number(m.antenna_height_m) || 2.5},${Number(m.attenuation_db) || 0},'${safeMode}',${Number(m.lat)},${Number(m.lon)})" style="background:${isQTH ? '#f43f5e' : '#0ea5e9'};color:#04101d;border:none;border-radius:4px;padding:3px 7px;font-weight:700;cursor:pointer;">${isQTH ? msg.clearQTHBtn : msg.setAsQTH}</button>
+              <button type="button" onclick="window.hfPulseAssignStationTo24h('dx','${safeCall}','${m.grid}',0,'',0,0,'',${Number(m.lat)},${Number(m.lon)})" style="background:${isDX ? '#f43f5e' : '#f59e0b'};color:#04101d;border:none;border-radius:4px;padding:3px 7px;font-weight:700;cursor:pointer;">${isDX ? msg.clearDXBtn : msg.setAsDX}</button>
             </div>
           </div>`;
 
@@ -956,8 +1016,8 @@
     qthMarker = null;
     dxMarker = null;
     if (!state.showQTH && !state.showDX) return;
-    const txLL = gridToLatLon(state.txGrid) || [35.5, 139.0];
-    const rxLL = gridToLatLon(state.rxGrid) || [37.5, -123.0];
+    const txLL = (state.txLat !== null && state.txLon !== null) ? [state.txLat, state.txLon] : (gridToLatLon(state.txGrid) || [35.5, 139.0]);
+    const rxLL = (state.rxLat !== null && state.rxLon !== null) ? [state.rxLat, state.rxLon] : (gridToLatLon(state.rxGrid) || [37.5, -123.0]);
 
     // Shift DX longitude to nearest wrap relative to QTH so great-circle preview looks natural on Pacific view
     let rxLonAdj = rxLL[1];
