@@ -728,6 +728,42 @@
     }
   };
 
+  function getQTHSettings() {
+    const pwrEl = document.getElementById('powerInput');
+    const antEl = document.getElementById('antennaInput');
+    const bandEl = document.getElementById('bandSelect');
+    const modeEl = document.getElementById('modeSelect');
+    const voacapModeEl = document.querySelector('#dockVoacapBody select[name="mode"]');
+    const bandCenters = {
+      '80m': '3.6', '60m': '5.3', '40m': '7.1', '30m': '10.1',
+      '20m': '14.2', '17m': '18.1', '15m': '21.2', '12m': '24.9', '10m': '28.4'
+    };
+    const band = (bandEl && bandEl.value) ? bandEl.value : '20m';
+    const freqMHz = bandCenters[band] || '14.2';
+    const powerW = pwrEl ? (Number(pwrEl.value) || 100) : 100;
+    const antenna = antEl ? (antEl.options[antEl.selectedIndex]?.text || antEl.value) : 'Yagi';
+    const mode = (voacapModeEl && voacapModeEl.value)
+      ? voacapModeEl.options[voacapModeEl.selectedIndex]?.text || voacapModeEl.value
+      : ((modeEl && modeEl.value) ? modeEl.value : 'SSB (2.4 kHz)');
+    return { band, freqMHz, powerW, antenna, mode };
+  }
+
+  function buildQTHTooltipHTML(lat, lon) {
+    const cfg = getQTHSettings();
+    return `
+      <div style="font-size:11px;line-height:1.4;">
+        <strong>📍 QTH ${state.txGrid}</strong> (${lat.toFixed(2)}, ${lon.toFixed(2)})<br/>
+        ${cfg.band} (${cfg.freqMHz} MHz) · ${cfg.powerW}W · ${cfg.mode}<br/>
+        Ant: ${cfg.antenna}
+      </div>`;
+  }
+
+  function updateQTHTooltip() {
+    if (!qthMarker) return;
+    const pos = qthMarker.getLatLng();
+    qthMarker.setTooltipContent(buildQTHTooltipHTML(pos.lat, pos.lng));
+  }
+
   function renderQTHDXPins() {
     qthDxLayer.clearLayers();
     const txLL = gridToLatLon(state.txGrid) || [35.5, 139.0];
@@ -740,17 +776,22 @@
     qthMarker = L.marker(txLL, {
       draggable: true,
       icon: makePinIcon(`QTH ${state.txGrid}`, 'qth-pin')
-    }).addTo(qthDxLayer);
+    })
+      .bindTooltip(buildQTHTooltipHTML(txLL[0], txLL[1]), { direction: 'top', offset: [0, -10] })
+      .addTo(qthDxLayer);
 
     dxMarker = L.marker([rxLL[0], rxLonAdj], {
       draggable: true,
       icon: makePinIcon(`DX ${state.rxGrid}`, 'dx-pin')
-    }).addTo(qthDxLayer);
+    })
+      .bindTooltip(`<strong>🎯 DX ${state.rxGrid}</strong> (${rxLL[0].toFixed(2)}, ${rxLL[1].toFixed(2)})`, { direction: 'top', offset: [0, -10] })
+      .addTo(qthDxLayer);
 
     qthMarker.on('dragend', () => {
       const pos = qthMarker.getLatLng();
       state.txGrid = latLonToGrid4(pos.lat, pos.lng);
       qthMarker.setIcon(makePinIcon(`QTH ${state.txGrid}`, 'qth-pin'));
+      updateQTHTooltip();
       triggerVOACAPRefresh();
       refreshConcentricZones();
     });
@@ -759,6 +800,7 @@
       const pos = dxMarker.getLatLng();
       state.rxGrid = latLonToGrid4(pos.lat, pos.lng);
       dxMarker.setIcon(makePinIcon(`DX ${state.rxGrid}`, 'dx-pin'));
+      dxMarker.setTooltipContent(`<strong>🎯 DX ${state.rxGrid}</strong> (${pos.lat.toFixed(2)}, ${pos.lng.toFixed(2)})`);
       triggerVOACAPRefresh();
     });
   }
@@ -972,10 +1014,15 @@
   });
 
   const bandSel = document.getElementById('bandSelect');
-  if (bandSel) bandSel.addEventListener('change', (e) => { state.band = e.target.value; refreshMapData(); refreshConcentricZones(); });
+  if (bandSel) bandSel.addEventListener('change', (e) => { state.band = e.target.value; updateQTHTooltip(); refreshMapData(); refreshConcentricZones(); });
 
   const modeSel = document.getElementById('modeSelect');
-  if (modeSel) modeSel.addEventListener('change', (e) => { state.mode = e.target.value; refreshMapData(); });
+  if (modeSel) modeSel.addEventListener('change', (e) => { state.mode = e.target.value; updateQTHTooltip(); refreshMapData(); });
+
+  const pwrEl = document.getElementById('powerInput');
+  if (pwrEl) pwrEl.addEventListener('change', () => { updateQTHTooltip(); refreshConcentricZones(); });
+  const antEl = document.getElementById('antennaInput');
+  if (antEl) antEl.addEventListener('change', () => { updateQTHTooltip(); });
 
   ['layerLinks', 'layerHalos', 'layerNodes', 'layerLocal'].forEach((id) => {
     const el = document.getElementById(id);
@@ -1028,6 +1075,9 @@
     if (ev.detail && ev.detail.target && ev.detail.target.id === 'drawerContent') {
       const drawer = document.getElementById('detailDrawer');
       if (drawer) drawer.classList.add('open');
+    }
+    if (ev.detail && ev.detail.target && ev.detail.target.id === 'dockVoacapBody') {
+      updateQTHTooltip();
     }
     if (ev.detail && ev.detail.target && ev.detail.target.id === 'dockMobileBody') {
       renderMobileStationList();
