@@ -45,6 +45,16 @@
       lockedTag: '🔒 Locked',
       fixedLabel: 'Fixed',
       mobileLabel: 'Mobile',
+      tierStrong: 'Strong',
+      tierGood: 'Good',
+      tierMarginal: 'Marginal',
+      tierWeak: 'Weak',
+      tierClosed: 'Closed',
+      zoneGround: 'Ground Wave',
+      zoneSkip: 'Skip (Dead) Zone',
+      zone1Hop: '1-Hop Skywave',
+      zone2Hop: '2-Hop Skywave',
+      zoneOut: 'Out of Coverage',
       importedPrefix: 'Imported ',
       importedSuffix: ' JP HF broadcast station(s) into map.'
     },
@@ -78,11 +88,81 @@
       lockedTag: '🔒 位置固定',
       fixedLabel: '固定',
       mobileLabel: '移動',
+      tierStrong: '強',
+      tierGood: '良',
+      tierMarginal: 'やや弱',
+      tierWeak: '弱',
+      tierClosed: '不可',
+      zoneGround: '地表波',
+      zoneSkip: 'スキップ不感帯',
+      zone1Hop: '1ホップ電離層',
+      zone2Hop: '2ホップ電離層',
+      zoneOut: '覆域外',
       importedPrefix: '日本のHF放送局を ',
       importedSuffix: ' 件取り込み地図に反映しました。'
     }
   };
   const msg = I18N[lang] || I18N.en;
+
+  const TIER_COLORS = {
+    strong: '#16a34a',
+    good: '#65a30d',
+    marginal: '#d97706',
+    weak: '#9a3412',
+    closed: '#475569'
+  };
+
+  function tierLabel(tier) {
+    return tier === 'strong' ? msg.tierStrong
+      : tier === 'good' ? msg.tierGood
+      : tier === 'marginal' ? msg.tierMarginal
+      : tier === 'weak' ? msg.tierWeak
+      : msg.tierClosed;
+  }
+
+  function stepDownTier(tier) {
+    if (tier === 'strong') return 'good';
+    if (tier === 'good') return 'marginal';
+    if (tier === 'marginal') return 'weak';
+    return 'closed';
+  }
+
+  function classifySNRToTier(snrDB) {
+    if (snrDB >= 4) return 'strong';
+    if (snrDB >= -4) return 'good';
+    if (snrDB >= -12) return 'marginal';
+    if (snrDB >= -20) return 'weak';
+    return 'closed';
+  }
+
+  function formatSMeterJS(rxDBm) {
+    if (rxDBm >= -73) {
+      const over = Math.min(60, Math.round((rxDBm + 73) / 10) * 10);
+      return over <= 0 ? 'S9' : `S9+${over}`;
+    }
+    const unit = Math.max(0, 9 - Math.round((-73 - rxDBm) / 6));
+    return `S${unit}`;
+  }
+
+  function haversineKmAndBearing(lat1, lon1, lat2, lon2) {
+    const R = 6371.0;
+    const toRad = Math.PI / 180;
+    const p1 = lat1 * toRad;
+    const p2 = lat2 * toRad;
+    const dp = (lat2 - lat1) * toRad;
+    const dl = (lon2 - lon1) * toRad;
+    const a = Math.sin(dp / 2) * Math.sin(dp / 2) + Math.cos(p1) * Math.cos(p2) * Math.sin(dl / 2) * Math.sin(dl / 2);
+    const dist = 2 * R * Math.atan2(Math.sqrt(a), Math.sqrt(Math.max(0, 1 - a)));
+    const y = Math.sin(dl) * Math.cos(p2);
+    const x = Math.cos(p1) * Math.sin(p2) - Math.sin(p1) * Math.cos(p2) * Math.cos(dl);
+    const az = ((Math.atan2(y, x) * 180 / Math.PI) + 360) % 360;
+    return { dist, az };
+  }
+
+  function hideCursorQualityHud() {
+    const hud = document.getElementById('cursorQualityHud');
+    if (hud) hud.style.display = 'none';
+  }
 
   const state = {
     window: '15m',
@@ -106,6 +186,7 @@
     density: [],
     nodes: [],
     mobiles: [],
+    activeCoverage: null,
     worldGeoJSON: null
   };
 
@@ -326,7 +407,14 @@
   // Concentric HF Propagation Zones (Ground wave -> Skip/Dead zone -> 1-hop -> 2-hop Skywave)
   async function refreshConcentricZones() {
     zoneLayer.clearLayers();
-    if (!state.showQTH || !isChecked('layerZones')) return;
+    if (!state.showQTH || !isChecked('layerZones')) {
+      const dockMobile = document.getElementById('dockMobile');
+      if (!dockMobile || !dockMobile.classList.contains('active')) {
+        state.activeCoverage = null;
+        hideCursorQualityHud();
+      }
+      return;
+    }
     const band = state.band || '20m';
     const pw = document.getElementById('powerInput');
     const qs = new URLSearchParams({
@@ -341,54 +429,74 @@
       const z = data.zones;
       if (!z) return;
 
+      const oneHopTier = z.coverage_tier || classifySNRToTier((z.est_one_hop_cn_db || 0) - 4);
+      const twoHopTier = stepDownTier(oneHopTier);
+      const oneHopColor = TIER_COLORS[oneHopTier] || TIER_COLORS.good;
+      const twoHopColor = TIER_COLORS[twoHopTier] || TIER_COLORS.marginal;
+
+      state.activeCoverage = {
+        label: state.txCallsign ? `QTH ${state.txCallsign}` : `QTH ${z.tx_grid}`,
+        lat: z.tx_lat,
+        lon: z.tx_lon,
+        band: z.band,
+        freqMHz: z.freq_mhz,
+        groundKM: z.ground_wave_km,
+        skipKM: z.skip_zone_outer_km,
+        oneHopKM: z.one_hop_outer_km,
+        twoHopKM: z.two_hop_outer_km,
+        nvis: z.nvis_active,
+        snr1: (z.est_one_hop_snr_db !== undefined ? z.est_one_hop_snr_db : (z.est_one_hop_cn_db - 4)),
+        cn1: z.est_one_hop_cn_db,
+        field1: z.est_one_hop_field_dbuvm,
+        kbps1: z.est_one_hop_kbps || 0,
+        tier1: oneHopTier
+      };
+
       for (const lonShift of [0, 360]) {
         const center = [z.tx_lat, z.tx_lon + lonShift];
-        // 2-Hop Skywave outer reach
+        // 2-Hop Skywave outer reach (synced with 24h chart palette)
         L.circle(center, {
           radius: z.two_hop_outer_km * 1000,
-          color: 'rgba(56, 189, 248, 0.25)',
-          weight: 1,
-          dashArray: '4 6',
-          fillColor: '#38bdf8',
-          fillOpacity: 0.03,
+          color: twoHopColor,
+          weight: 1.3,
+          dashArray: '5 6',
+          fillColor: twoHopColor,
+          fillOpacity: 0.08,
           interactive: false
         }).addTo(zoneLayer);
 
-        // 1-Hop Skywave coverage zone
+        // 1-Hop Skywave coverage zone (synced with 24h chart palette)
         L.circle(center, {
           radius: z.one_hop_outer_km * 1000,
-          color: 'rgba(34, 197, 94, 0.45)',
-          weight: 1.5,
-          fillColor: '#22c55e',
-          fillOpacity: 0.07
-        })
-          .bindTooltip(`1-Hop Skywave (${z.band}, ${z.freq_mhz} MHz) · Est. E=${z.est_one_hop_field_dbuvm} dBµV/m · ${z.est_one_hop_s_meter} · C/N=${z.est_one_hop_cn_db} dB`)
-          .addTo(zoneLayer);
+          color: oneHopColor,
+          weight: 1.8,
+          fillColor: oneHopColor,
+          fillOpacity: 0.14,
+          interactive: false
+        }).addTo(zoneLayer);
 
         // Skip (Dead) Zone boundary when frequency > foF2
         if (!z.nvis_active && z.skip_zone_outer_km > z.ground_wave_km) {
           L.circle(center, {
             radius: z.skip_zone_outer_km * 1000,
-            color: 'rgba(245, 158, 11, 0.65)',
+            color: TIER_COLORS.closed,
             weight: 1.5,
             dashArray: '6 5',
-            fillColor: '#050c17',
-            fillOpacity: 0.22
-          })
-            .bindTooltip(`Skip (Dead) Zone: ${z.ground_wave_km}–${z.skip_zone_outer_km} km (foF2=${z.fof2_mhz} MHz)`)
-            .addTo(zoneLayer);
+            fillColor: '#162032',
+            fillOpacity: 0.34,
+            interactive: false
+          }).addTo(zoneLayer);
         }
 
-        // Ground Wave omnidirectional circle
+        // Ground Wave omnidirectional circle (Strong)
         L.circle(center, {
           radius: z.ground_wave_km * 1000,
-          color: '#34d399',
-          weight: 1.5,
-          fillColor: '#34d399',
-          fillOpacity: 0.22
-        })
-          .bindTooltip(`Ground Wave Zone (~${z.ground_wave_km} km)`)
-          .addTo(zoneLayer);
+          color: TIER_COLORS.strong,
+          weight: 1.6,
+          fillColor: TIER_COLORS.strong,
+          fillOpacity: 0.24,
+          interactive: false
+        }).addTo(zoneLayer);
       }
     } catch (_err) {
       // Ignore transient errors
@@ -664,24 +772,41 @@
       if (!cov || !cov.zones) return;
       const z = cov.zones;
 
-      const tierColor = z.coverage_tier === 'strong' ? '#22c55e'
-        : z.coverage_tier === 'good' ? '#38bdf8'
-        : z.coverage_tier === 'marginal' ? '#f59e0b'
-        : '#f43f5e';
+      const tier1 = z.coverage_tier || classifySNRToTier(z.est_one_hop_snr_db);
+      const tier2 = stepDownTier(tier1);
+      const tierColor = TIER_COLORS[tier1] || TIER_COLORS.good;
+      const twoHopColor = TIER_COLORS[tier2] || TIER_COLORS.marginal;
+
+      state.activeCoverage = {
+        label: meta.dataset.callsign || 'Station',
+        lat: cov.lat,
+        lon: cov.lon,
+        band: z.band,
+        freqMHz: z.freq_mhz,
+        groundKM: z.ground_wave_km,
+        skipKM: z.skip_zone_outer_km,
+        oneHopKM: z.one_hop_outer_km,
+        twoHopKM: z.two_hop_outer_km,
+        nvis: z.nvis_active,
+        snr1: z.est_one_hop_snr_db,
+        cn1: z.est_one_hop_cn_db,
+        field1: z.est_one_hop_field_dbuvm,
+        kbps1: z.est_one_hop_kbps || 0,
+        tier1: tier1
+      };
 
       for (const lonShift of [0, 360]) {
         const center = [cov.lat, cov.lon + lonShift];
         if (z.two_hop_outer_km > 0) {
           L.circle(center, {
             radius: z.two_hop_outer_km * 1000,
-            color: '#f59e0b',
+            color: twoHopColor,
             weight: 1.3,
             dashArray: '5 6',
-            fillColor: '#f59e0b',
-            fillOpacity: 0.05
-          })
-            .bindTooltip(`${meta.dataset.callsign || 'Mobile'} · 2-Hop Coverage (~${z.two_hop_outer_km} km · ${z.band})`)
-            .addTo(mobileCoverageLayer);
+            fillColor: twoHopColor,
+            fillOpacity: 0.08,
+            interactive: false
+          }).addTo(mobileCoverageLayer);
         }
         if (z.one_hop_outer_km > 0) {
           L.circle(center, {
@@ -689,32 +814,29 @@
             color: tierColor,
             weight: 2.0,
             fillColor: tierColor,
-            fillOpacity: 0.14
-          })
-            .bindTooltip(`${meta.dataset.callsign || 'Mobile'} · 1-Hop Coverage (~${z.one_hop_outer_km} km · S/N ${z.est_one_hop_snr_db} dB · ${z.est_one_hop_s_meter}${z.est_one_hop_kbps > 0 ? ' · ' + z.est_one_hop_kbps + ' kbps' : ''})`)
-            .addTo(mobileCoverageLayer);
+            fillOpacity: 0.16,
+            interactive: false
+          }).addTo(mobileCoverageLayer);
         }
         if (!z.nvis_active && z.skip_zone_outer_km > z.ground_wave_km) {
           L.circle(center, {
             radius: z.skip_zone_outer_km * 1000,
-            color: '#94a3b8',
-            weight: 1.4,
+            color: TIER_COLORS.closed,
+            weight: 1.5,
             dashArray: '6 5',
-            fillColor: '#050c17',
-            fillOpacity: 0.30
-          })
-            .bindTooltip(`Skip (Dead) Zone: ${z.ground_wave_km}–${z.skip_zone_outer_km} km`)
-            .addTo(mobileCoverageLayer);
+            fillColor: '#162032',
+            fillOpacity: 0.34,
+            interactive: false
+          }).addTo(mobileCoverageLayer);
         }
         L.circle(center, {
           radius: z.ground_wave_km * 1000,
-          color: '#34d399',
+          color: TIER_COLORS.strong,
           weight: 2.0,
-          fillColor: '#34d399',
-          fillOpacity: 0.28
-        })
-          .bindTooltip(`Ground Wave Coverage (0–${z.ground_wave_km} km)`)
-          .addTo(mobileCoverageLayer);
+          fillColor: TIER_COLORS.strong,
+          fillOpacity: 0.26,
+          interactive: false
+        }).addTo(mobileCoverageLayer);
       }
 
       // Draggable Station Coverage Pin with heading vector & RF equipment hover tooltip
@@ -1619,6 +1741,82 @@
   });
 
   map.on('zoomend', refreshMapData);
+
+  // Real-time reception quality readout at cursor position inside active coverage zones
+  map.on('mousemove', (ev) => {
+    const cov = state.activeCoverage;
+    const hud = document.getElementById('cursorQualityHud');
+    if (!cov || !hud) {
+      hideCursorQualityHud();
+      return;
+    }
+    const normLon = ((ev.latlng.lng + 180) % 360 + 360) % 360 - 180;
+    const { dist, az } = haversineKmAndBearing(cov.lat, cov.lon, ev.latlng.lat, normLon);
+    const maxR = Math.max(cov.twoHopKM || 0, cov.oneHopKM || 0, cov.groundKM || 0);
+    if (maxR <= 0 || dist > maxR * 1.05) {
+      hideCursorQualityHud();
+      return;
+    }
+
+    let zoneName = msg.zoneOut;
+    let tier = 'closed';
+    let snr = -30.0;
+    let cn = -28.0;
+    let field = -10.0;
+    let kbps = 0.0;
+
+    if (dist <= cov.groundKM) {
+      zoneName = msg.zoneGround;
+      const frac = dist / Math.max(1, cov.groundKM);
+      snr = Math.max(cov.snr1, 18.0 - frac * 16.0);
+      cn = snr + 3.0;
+      field = cov.field1 + (1.0 - frac) * 18.0;
+      kbps = cov.kbps1 > 0 ? cov.kbps1 * (1.2 - 0.2 * frac) : 0;
+      tier = classifySNRToTier(snr);
+    } else if (!cov.nvis && dist <= cov.skipKM) {
+      zoneName = msg.zoneSkip;
+      tier = 'closed';
+      snr = -28.0;
+      cn = -25.0;
+      field = cov.field1 - 24.0;
+      kbps = 0;
+    } else if (cov.oneHopKM > 0 && dist <= cov.oneHopKM) {
+      zoneName = msg.zone1Hop;
+      const inner = cov.nvis ? cov.groundKM : cov.skipKM;
+      const span = Math.max(100, cov.oneHopKM - inner);
+      const frac = Math.max(0, Math.min(1, (dist - inner) / span));
+      const taper = 2.0 - Math.abs(frac - 0.45) * 6.0;
+      snr = cov.snr1 + taper;
+      cn = cov.cn1 + taper;
+      field = cov.field1 + taper;
+      kbps = cov.kbps1 > 0 ? Math.max(0, cov.kbps1 * (1.0 + taper * 0.04)) : 0;
+      tier = classifySNRToTier(snr);
+    } else if (cov.twoHopKM > 0 && dist <= cov.twoHopKM) {
+      zoneName = msg.zone2Hop;
+      const span = Math.max(100, cov.twoHopKM - cov.oneHopKM);
+      const frac = Math.max(0, Math.min(1, (dist - cov.oneHopKM) / span));
+      const drop = 7.0 + frac * 6.0;
+      snr = cov.snr1 - drop;
+      cn = cov.cn1 - drop;
+      field = cov.field1 - drop;
+      kbps = cov.kbps1 > 0 && snr >= -12 ? Math.max(0, cov.kbps1 * Math.max(0.2, 0.55 - frac * 0.35)) : 0;
+      tier = classifySNRToTier(snr);
+    }
+
+    const rxDBm = field - 77.2 - 20 * Math.log10(Math.max(1.0, cov.freqMHz || 14.0));
+    const smeter = formatSMeterJS(rxDBm);
+    const col = TIER_COLORS[tier] || TIER_COLORS.closed;
+    const tText = tierLabel(tier);
+    const gridAtCursor = latLonToGrid4(ev.latlng.lat, normLon);
+
+    hud.innerHTML = `<span style="display:inline-block;background:${col};color:${tier === 'weak' || tier === 'closed' ? '#f8fafc' : '#022c14'};padding:1px 7px;border-radius:4px;font-weight:700;margin-right:8px;">${tText}</span>`
+      + `<strong>${cov.label}</strong> (${cov.band}) → <code>${gridAtCursor}</code> · <strong>${Math.round(dist)} km</strong> (Az ${Math.round(az)}°) · ${zoneName}`
+      + ` · S/N <strong>${snr.toFixed(1)} dB</strong> · C/N <strong>${cn.toFixed(1)} dB</strong> · E <strong>${field.toFixed(1)} dBµV/m</strong> · <strong>${smeter}</strong>`
+      + (kbps > 0 ? ` · HF-IP <strong>~${kbps.toFixed(1)} kbps</strong>` : '');
+    hud.style.display = 'block';
+  });
+
+  map.on('mouseout', hideCursorQualityHud);
 
   if (!isSnapshot && window.EventSource) {
     const es = new EventSource('/v1/events');

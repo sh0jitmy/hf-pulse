@@ -108,6 +108,8 @@
       <span id="degradedDetail">last_spot_age_sec: {{.InitialLastSpotAge}}</span>
     </div>
 
+    <div id="cursorQualityHud" style="display:none;position:absolute;left:50%;bottom:12px;transform:translateX(-50%);z-index:500;background:rgba(7,17,32,0.92);border:1px solid rgba(82,160,235,0.45);border-radius:8px;padding:6px 12px;font-size:12px;color:#e6f1ff;pointer-events:none;white-space:nowrap;box-shadow:0 4px 16px rgba(0,0,0,0.45);"></div>
+
     <section class="drawer" id="detailDrawer" aria-label="Detail Drawer">
       <div class="drawer-header">
         <h3>{{t .Lang "inspector_title"}}</h3>
