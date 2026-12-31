@@ -548,11 +548,20 @@
           .addTo(mobileCoverageLayer);
       }
 
-      // Draggable Mobile Coverage Pin
+      // Draggable Mobile Coverage Pin with rich RF equipment & coverage hover tooltip
+      const pinTooltipHTML = `
+        <div style="font-size:11px;line-height:1.4;">
+          <strong>🚗 ${meta.dataset.callsign || 'MOB'}</strong> (${cov.grid})<br/>
+          ${Number(cov.freq_khz).toFixed(1)} kHz (${z.band}) · ${Number(cov.power_w).toFixed(0)}W · ${meta.dataset.mode || 'HFIP12'}<br/>
+          Ant: ${cov.antenna || 'whip'} (${cov.antenna_height_m}m) · Atten: ${cov.attenuation_db} dB<br/>
+          Ground: 0–${z.ground_wave_km} km · 1-Hop: ${z.one_hop_outer_km > 0 ? '~' + z.one_hop_outer_km + ' km' : 'Closed'} (${z.est_one_hop_s_meter})
+        </div>`;
       const pin = L.marker([cov.lat, cov.lon], {
         draggable: true,
         icon: makePinIcon(`🚗 ${meta.dataset.callsign || 'MOB'}`, 'qth-pin')
-      }).addTo(mobileCoverageLayer);
+      })
+        .bindTooltip(pinTooltipHTML, { direction: 'top', offset: [0, -10] })
+        .addTo(mobileCoverageLayer);
 
       pin.on('dragend', () => {
         const pos = pin.getLatLng();
@@ -672,6 +681,13 @@
             </div>
           </div>`;
 
+        const mobTooltipHTML = `
+          <div style="font-size:11px;line-height:1.4;">
+            <strong>🚗 ${m.callsign}</strong>${m.name ? ' — ' + m.name : ''} (${m.grid})<br/>
+            ${Number(m.freq_khz).toFixed(1)} kHz · ${Number(m.power_w).toFixed(0)}W · ${m.mode}<br/>
+            Ant: ${m.antenna} (${m.antenna_height_m}m) · Atten: ${m.attenuation_db} dB
+          </div>`;
+
         for (const lonShift of [0, 360]) {
           L.circleMarker([m.lat, m.lon + lonShift], {
             radius: 6.5,
@@ -680,7 +696,7 @@
             fillColor: '#22c55e',
             fillOpacity: 0.95
           })
-            .bindTooltip(`${m.callsign} (${m.grid}) · ${m.power_w}W ${m.antenna} · ${m.mode}`)
+            .bindTooltip(mobTooltipHTML, { direction: 'top', offset: [0, -6] })
             .bindPopup(popupHTML)
             .addTo(mobileLayer);
         }
