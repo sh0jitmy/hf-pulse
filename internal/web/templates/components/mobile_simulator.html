@@ -9,6 +9,8 @@
      data-antenna="{{.Antenna}}"
      data-height-m="{{printf "%.1f" .AntennaHeightM}}"
      data-atten-db="{{printf "%.1f" .AttenuationDB}}"
+     data-heading-deg="{{printf "%.0f" .HeadingDeg}}"
+     data-speed-kmh="{{printf "%.1f" .SpeedKmh}}"
      data-mode="{{.Mode}}">
   <div>
     <div class="voacap-meta" style="margin-bottom:6px;">
@@ -59,6 +61,14 @@
       <label class="field-label" style="flex-direction:column;align-items:flex-start;">
         <span>{{t .Lang "mobile_atten_db"}}</span>
         <input name="attenuation_db" type="number" step="0.5" min="0" max="40" value="{{printf "%.1f" .AttenuationDB}}" style="width:100%;" />
+      </label>
+      <label class="field-label" style="flex-direction:column;align-items:flex-start;">
+        <span>{{t .Lang "mobile_heading_deg"}}</span>
+        <input name="heading_deg" type="number" step="5" min="0" max="359" value="{{printf "%.0f" .HeadingDeg}}" style="width:100%;" />
+      </label>
+      <label class="field-label" style="flex-direction:column;align-items:flex-start;">
+        <span>{{t .Lang "mobile_speed_kmh"}}</span>
+        <input name="speed_kmh" type="number" step="1" min="0" max="1200" value="{{printf "%.1f" .SpeedKmh}}" style="width:100%;" title="0 = Fixed Station, >0 = Mobile Station" />
       </label>
       <label class="field-label" style="flex-direction:column;align-items:flex-start;">
         <span>{{t .Lang "mobile_bw_mode"}}</span>

@@ -99,14 +99,34 @@ func NewServer(deps Dependencies) *Server {
 func defaultMobileStations() map[string]domain.MobileStation {
 	now := time.Now().UTC()
 	return map[string]domain.MobileStation{
+		"sta-jp-hq": {
+			ID:             "sta-jp-hq",
+			Callsign:       "JA1HQ",
+			Name:           "Tokyo Fixed Station (東京固定局)",
+			VehicleType:    "fixed",
+			Grid:           "PM95",
+			Lat:            35.68,
+			Lon:            139.77,
+			TargetGrid:     "CM87",
+			FreqKHz:        14100,
+			PowerW:         100,
+			Antenna:        "yagi",
+			AntennaHeightM: 15.0,
+			AttenuationDB:  1.0,
+			Mode:           "HFIP24",
+			BandwidthHz:    domain.BandwidthForMode("HFIP24"),
+			HeadingDeg:     0,
+			SpeedKmh:       0,
+			UpdatedAt:      now,
+		},
 		"mob-jp-01": {
 			ID:             "mob-jp-01",
 			Callsign:       "JA1MOB/M",
 			Name:           "Kanto Mobile Unit (車載移動局)",
 			VehicleType:    "vehicle",
 			Grid:           "PM95",
-			Lat:            35.65,
-			Lon:            139.75,
+			Lat:            35.45,
+			Lon:            139.35,
 			TargetGrid:     "PM74",
 			FreqKHz:        7074,
 			PowerW:         50,
@@ -546,8 +566,21 @@ func (s *Server) handleUpsertMobile(w http.ResponseWriter, r *http.Request) {
 	if m.BandwidthHz <= 0 {
 		m.BandwidthHz = domain.BandwidthForMode(m.Mode)
 	}
+	if m.SpeedKmh < 0 {
+		m.SpeedKmh = 0
+	}
+	for m.HeadingDeg < 0 {
+		m.HeadingDeg += 360
+	}
+	for m.HeadingDeg >= 360 {
+		m.HeadingDeg -= 360
+	}
 	if m.VehicleType == "" {
-		m.VehicleType = "vehicle"
+		if m.SpeedKmh == 0 {
+			m.VehicleType = "fixed"
+		} else {
+			m.VehicleType = "vehicle"
+		}
 	}
 	m.UpdatedAt = time.Now().UTC()
 

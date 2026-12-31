@@ -29,10 +29,12 @@
       showCoverage: 'Show',
       deleteBtn: 'Del',
       noMobiles: 'No mobile stations saved yet. Right-click the map to place one.',
-      ctxPlaceMobile: '🚗 Place Mobile Here (Coverage)',
-      ctxAddMobile: '➕ Add New Mobile to List',
-      ctxSetQTH: '📍 Set as Home (QTH)',
-      ctxSetDX: '🎯 Set as Target (DX)',
+      ctxPlaceMobile: '📡 Place Station Here (Coverage)',
+      ctxAddFixed: '➕ Add Fixed Station (0 km/h)',
+      ctxAddMobile: '🚗 Add Mobile Station (60 km/h)',
+      ctxSetDX: '🎯 Set as 24h Target (DX)',
+      fixedLabel: 'Fixed',
+      mobileLabel: 'Mobile',
       importedPrefix: 'Imported ',
       importedSuffix: ' JP HF broadcast station(s) into map.'
     },
@@ -50,10 +52,12 @@
       showCoverage: '覆域表示',
       deleteBtn: '削除',
       noMobiles: '登録された移動局がありません。地図上で右クリックして配置してください。',
-      ctxPlaceMobile: '🚗 ここへ移動局を配置（覆域表示）',
-      ctxAddMobile: '➕ 新規移動局としてリストに追加',
-      ctxSetQTH: '📍 自局 (QTH) に設定',
-      ctxSetDX: '🎯 相手局 (DX) に設定',
+      ctxPlaceMobile: '📡 ここへ局を配置（覆域表示）',
+      ctxAddFixed: '➕ 固定局として追加 (0 km/h)',
+      ctxAddMobile: '🚗 移動局として追加 (60 km/h)',
+      ctxSetDX: '🎯 24h伝播の相手局に設定',
+      fixedLabel: '固定',
+      mobileLabel: '移動',
       importedPrefix: '日本のHF放送局を ',
       importedSuffix: ' 件取り込み地図に反映しました。'
     }
@@ -440,6 +444,8 @@
       antenna: String(fd.get('antenna') || 'whip'),
       antenna_height_m: Number(fd.get('antenna_height_m')) || 2.5,
       attenuation_db: Number(fd.get('attenuation_db')) || 0,
+      heading_deg: Number(fd.get('heading_deg')) || 0,
+      speed_kmh: Math.max(0, Number(fd.get('speed_kmh')) || 0),
       mode: String(fd.get('mode') || 'HFIP12')
     };
     const statusEl = document.getElementById('mobileSaveStatus');
@@ -548,17 +554,37 @@
           .addTo(mobileCoverageLayer);
       }
 
-      // Draggable Mobile Coverage Pin with rich RF equipment & coverage hover tooltip
+      // Draggable Station Coverage Pin with heading vector & RF equipment hover tooltip
+      const speedKmh = Number(meta.dataset.speedKmh) || 0;
+      const headingDeg = Number(meta.dataset.headingDeg) || 0;
+      const isFixed = speedKmh <= 0;
+      const iconEmoji = isFixed ? '📡' : '🚗';
+      const motionText = isFixed ? `${msg.fixedLabel} (0 km/h)` : `${msg.mobileLabel} ${speedKmh.toFixed(0)} km/h · ${headingDeg.toFixed(0)}°`;
+
+      if (!isFixed) {
+        const rad = (headingDeg * Math.PI) / 180;
+        const vecLenDeg = Math.min(4.5, Math.max(1.2, speedKmh / 30.0));
+        const dLat = Math.cos(rad) * vecLenDeg;
+        const dLon = (Math.sin(rad) * vecLenDeg) / Math.max(0.25, Math.cos((cov.lat * Math.PI) / 180));
+        for (const lonShift of [0, 360]) {
+          L.polyline([[cov.lat, cov.lon + lonShift], [cov.lat + dLat, cov.lon + lonShift + dLon]], {
+            color: '#22c55e',
+            weight: 2.6,
+            dashArray: '4 4'
+          }).addTo(mobileCoverageLayer);
+        }
+      }
+
       const pinTooltipHTML = `
         <div style="font-size:11px;line-height:1.4;">
-          <strong>🚗 ${meta.dataset.callsign || 'MOB'}</strong> (${cov.grid})<br/>
+          <strong>${iconEmoji} ${meta.dataset.callsign || 'STA'}</strong> (${cov.grid}) · ${motionText}<br/>
           ${Number(cov.freq_khz).toFixed(1)} kHz (${z.band}) · ${Number(cov.power_w).toFixed(0)}W · ${meta.dataset.mode || 'HFIP12'}<br/>
           Ant: ${cov.antenna || 'whip'} (${cov.antenna_height_m}m) · Atten: ${cov.attenuation_db} dB<br/>
           Ground: 0–${z.ground_wave_km} km · 1-Hop: ${z.one_hop_outer_km > 0 ? '~' + z.one_hop_outer_km + ' km' : 'Closed'} (${z.est_one_hop_s_meter})
         </div>`;
       const pin = L.marker([cov.lat, cov.lon], {
         draggable: true,
-        icon: makePinIcon(`🚗 ${meta.dataset.callsign || 'MOB'}`, 'qth-pin')
+        icon: makePinIcon(`${iconEmoji} ${meta.dataset.callsign || 'STA'}`, 'qth-pin')
       })
         .bindTooltip(pinTooltipHTML, { direction: 'top', offset: [0, -10] })
         .addTo(mobileCoverageLayer);
@@ -616,9 +642,17 @@
     const activeCall = meta ? (meta.dataset.callsign || '').toUpperCase() : '';
 
     let html = `<table class="band-table"><thead><tr>
-      <th>Call</th><th>Grid / Pos</th><th>kHz</th><th>W</th><th>Ant (H/Att)</th><th>Mode</th><th></th>
+      <th>Call</th><th>Motion</th><th>Grid / Pos</th><th>kHz</th><th>W</th><th>Ant (H/Att)</th><th>Mode</th><th></th>
     </tr></thead><tbody>`;
     for (const m of mobiles) {
+      const spd = Number(m.speed_kmh) || 0;
+      const hdg = Number(m.heading_deg) || 0;
+      const isFixed = spd <= 0;
+      const iconEmoji = isFixed ? '📡' : '🚗';
+      const motionBadge = isFixed
+        ? `<span class="badge">${msg.fixedLabel} 0km/h</span>`
+        : `<span class="badge good">${msg.mobileLabel} ${spd.toFixed(0)}km/h · ${hdg.toFixed(0)}°</span>`;
+
       const qs = new URLSearchParams({
         callsign: m.callsign || '',
         lat: String(m.lat || 35.65),
@@ -628,11 +662,14 @@
         antenna: m.antenna || 'whip',
         antenna_height_m: String(m.antenna_height_m || 2.5),
         attenuation_db: String(m.attenuation_db || 0),
+        heading_deg: String(hdg),
+        speed_kmh: String(spd),
         mode: m.mode || 'HFIP12'
       }).toString();
       const isActive = (m.callsign || '').toUpperCase() === activeCall;
       html += `<tr style="${isActive ? 'background:rgba(34,197,94,0.16);' : ''}">
-        <td><strong>🚗 ${m.callsign}</strong></td>
+        <td><strong>${iconEmoji} ${m.callsign}</strong></td>
+        <td>${motionBadge}</td>
         <td><code>${m.grid}</code> (${Number(m.lat).toFixed(2)}, ${Number(m.lon).toFixed(2)})</td>
         <td>${Number(m.freq_khz).toFixed(1)}</td>
         <td>${Number(m.power_w).toFixed(0)}W</td>
@@ -659,6 +696,13 @@
       renderMobileStationList();
       if (!isChecked('layerMobiles')) return;
       for (const m of mobiles) {
+        const spd = Number(m.speed_kmh) || 0;
+        const hdg = Number(m.heading_deg) || 0;
+        const isFixed = spd <= 0;
+        const iconEmoji = isFixed ? '📡' : '🚗';
+        const markerColor = isFixed ? '#38bdf8' : '#22c55e';
+        const motionText = isFixed ? `${msg.fixedLabel} (0 km/h)` : `${msg.mobileLabel} ${spd.toFixed(0)} km/h · ${hdg.toFixed(0)}°`;
+
         const qs = new URLSearchParams({
           callsign: m.callsign || '',
           lat: String(m.lat || 35.65),
@@ -668,32 +712,46 @@
           antenna: m.antenna || 'whip',
           antenna_height_m: String(m.antenna_height_m || 2.5),
           attenuation_db: String(m.attenuation_db || 0),
+          heading_deg: String(hdg),
+          speed_kmh: String(spd),
           mode: m.mode || 'HFIP12'
         }).toString();
 
         const popupHTML = `
-          <div style="font-size:12px;line-height:1.45;min-width:210px;">
-            <strong>🚗 ${m.callsign}</strong> ${m.name ? '— ' + m.name : ''}<br/>
-            <span>Grid <code>${m.grid}</code> (${Number(m.lat).toFixed(2)}, ${Number(m.lon).toFixed(2)}) · ${m.power_w}W · ${m.antenna} (${m.antenna_height_m}m)</span><br/>
-            <span style="color:#64748b;">${m.freq_khz} kHz · ${m.mode} · Atten ${m.attenuation_db} dB</span><br/>
+          <div style="font-size:12px;line-height:1.45;min-width:215px;">
+            <strong>${iconEmoji} ${m.callsign}</strong> ${m.name ? '— ' + m.name : ''}<br/>
+            <span>${motionText} · Grid <code>${m.grid}</code></span><br/>
+            <span>${Number(m.freq_khz).toFixed(1)} kHz · ${m.power_w}W · ${m.antenna} (${m.antenna_height_m}m)</span><br/>
+            <span style="color:#64748b;">${m.mode} · Atten ${m.attenuation_db} dB</span><br/>
             <div style="margin-top:6px;">
-              <button type="button" onclick="window.hfPulseOpenMobileSim('${qs}')" style="background:#22c55e;color:#04101d;border:none;border-radius:4px;padding:3px 7px;font-weight:700;cursor:pointer;">${msg.openMobileSim}</button>
+              <button type="button" onclick="window.hfPulseOpenMobileSim('${qs}')" style="background:${markerColor};color:#04101d;border:none;border-radius:4px;padding:3px 7px;font-weight:700;cursor:pointer;">${msg.openMobileSim}</button>
             </div>
           </div>`;
 
         const mobTooltipHTML = `
           <div style="font-size:11px;line-height:1.4;">
-            <strong>🚗 ${m.callsign}</strong>${m.name ? ' — ' + m.name : ''} (${m.grid})<br/>
-            ${Number(m.freq_khz).toFixed(1)} kHz · ${Number(m.power_w).toFixed(0)}W · ${m.mode}<br/>
+            <strong>${iconEmoji} ${m.callsign}</strong>${m.name ? ' — ' + m.name : ''} (${m.grid})<br/>
+            ${motionText} · ${Number(m.freq_khz).toFixed(1)} kHz · ${Number(m.power_w).toFixed(0)}W · ${m.mode}<br/>
             Ant: ${m.antenna} (${m.antenna_height_m}m) · Atten: ${m.attenuation_db} dB
           </div>`;
 
         for (const lonShift of [0, 360]) {
+          if (!isFixed) {
+            const rad = (hdg * Math.PI) / 180;
+            const vecLenDeg = Math.min(3.0, Math.max(0.9, spd / 35.0));
+            const dLat = Math.cos(rad) * vecLenDeg;
+            const dLon = (Math.sin(rad) * vecLenDeg) / Math.max(0.25, Math.cos((m.lat * Math.PI) / 180));
+            L.polyline([[m.lat, m.lon + lonShift], [m.lat + dLat, m.lon + lonShift + dLon]], {
+              color: markerColor,
+              weight: 2.0,
+              opacity: 0.85
+            }).addTo(mobileLayer);
+          }
           L.circleMarker([m.lat, m.lon + lonShift], {
             radius: 6.5,
             color: '#ffffff',
             weight: 1.6,
-            fillColor: '#22c55e',
+            fillColor: markerColor,
             fillOpacity: 0.95
           })
             .bindTooltip(mobTooltipHTML, { direction: 'top', offset: [0, -6] })
@@ -1052,9 +1110,18 @@
       const dock = document.getElementById('workbenchDock');
       if (dock) dock.classList.remove('collapsed');
       if (tab.dataset.tab === 'mobile') {
+        qthDxLayer.clearLayers();
+        zoneLayer.clearLayers();
         renderMobileCoverageFromMeta();
       } else {
         mobileCoverageLayer.clearLayers();
+        if (tab.dataset.tab === 'voacap') {
+          renderQTHDXPins();
+          refreshConcentricZones();
+        } else {
+          qthDxLayer.clearLayers();
+          zoneLayer.clearLayers();
+        }
       }
       setTimeout(() => map.invalidateSize(), 50);
     });
@@ -1108,23 +1175,28 @@
     }
   };
 
-  window.hfPulseAddMobileAt = async function (lat, lon) {
+  window.hfPulseAddMobileAt = async function (lat, lon, speedKmh) {
     map.closePopup();
+    const spd = Number(speedKmh) || 0;
+    const isFixed = spd <= 0;
     const grid = latLonToGrid4(lat, lon);
     const idx = (state.mobiles ? state.mobiles.length : 0) + 1;
-    const callsign = `MOB-${grid}-${idx}`;
+    const callsign = isFixed ? `FIX-${grid}-${idx}` : `MOB-${grid}-${idx}`;
     const form = document.getElementById('mobileSimForm');
     const fd = form ? new FormData(form) : null;
     const payload = {
       callsign: callsign,
-      name: `Mobile @ ${grid}`,
+      name: isFixed ? `Fixed @ ${grid}` : `Mobile @ ${grid}`,
+      vehicle_type: isFixed ? 'fixed' : 'vehicle',
       lat: Number(lat),
       lon: Number(lon),
       freq_khz: fd ? (Number(fd.get('freq_khz')) || 7074) : 7074,
       power_w: fd ? (Number(fd.get('power_w')) || 50) : 50,
-      antenna: fd ? (String(fd.get('antenna') || 'whip')) : 'whip',
-      antenna_height_m: fd ? (Number(fd.get('antenna_height_m')) || 2.5) : 2.5,
-      attenuation_db: fd ? (Number(fd.get('attenuation_db')) || 3.0) : 3.0,
+      antenna: fd ? (String(fd.get('antenna') || (isFixed ? 'dipole' : 'whip'))) : (isFixed ? 'dipole' : 'whip'),
+      antenna_height_m: fd ? (Number(fd.get('antenna_height_m')) || (isFixed ? 10.0 : 2.5)) : (isFixed ? 10.0 : 2.5),
+      attenuation_db: fd ? (Number(fd.get('attenuation_db')) || (isFixed ? 1.0 : 3.0)) : (isFixed ? 1.0 : 3.0),
+      heading_deg: isFixed ? 0 : (fd ? (Number(fd.get('heading_deg')) || 90) : 90),
+      speed_kmh: spd,
       mode: fd ? (String(fd.get('mode') || 'HFIP12')) : 'HFIP12'
     };
     try {
@@ -1145,6 +1217,8 @@
           antenna: created.antenna,
           antenna_height_m: String(created.antenna_height_m),
           attenuation_db: String(created.attenuation_db),
+          heading_deg: String(created.heading_deg || 0),
+          speed_kmh: String(created.speed_kmh || 0),
           mode: created.mode
         }).toString();
         window.hfPulseOpenMobileSim(qs);
@@ -1154,7 +1228,7 @@
     }
   };
 
-  // Right-click anywhere on the map to open an action context menu (place mobile, add mobile, set QTH/DX).
+  // Right-click anywhere on the map to open an action context menu (place station, add fixed/mobile, set 24h DX).
   map.on('contextmenu', (ev) => {
     if (ev.originalEvent) ev.originalEvent.preventDefault();
     const normLon = ((ev.latlng.lng + 180) % 360 + 360) % 360 - 180;
@@ -1164,11 +1238,11 @@
 
     const btnStyle = 'display:block;width:100%;text-align:left;background:#0f2038;color:#e6f1ff;border:1px solid rgba(82,160,235,0.3);border-radius:5px;padding:5px 8px;margin-top:4px;font-size:12px;cursor:pointer;';
     const menuHTML = `
-      <div style="min-width:210px;font-size:12px;">
+      <div style="min-width:220px;font-size:12px;">
         <div style="font-weight:700;margin-bottom:4px;color:#38bdf8;">📍 ${grid} (${lat.toFixed(2)}, ${lon.toFixed(2)})</div>
         <button type="button" style="${btnStyle}" onclick="window.hfPulsePlaceMobileAt(${lat}, ${lon})">${msg.ctxPlaceMobile}</button>
-        <button type="button" style="${btnStyle}" onclick="window.hfPulseAddMobileAt(${lat}, ${lon})">${msg.ctxAddMobile}</button>
-        <button type="button" style="${btnStyle}" onclick="window.hfPulseSetTX('${grid}', 100)">${msg.ctxSetQTH}</button>
+        <button type="button" style="${btnStyle}" onclick="window.hfPulseAddMobileAt(${lat}, ${lon}, 0)">${msg.ctxAddFixed}</button>
+        <button type="button" style="${btnStyle}" onclick="window.hfPulseAddMobileAt(${lat}, ${lon}, 60)">${msg.ctxAddMobile}</button>
         <button type="button" style="${btnStyle}" onclick="window.hfPulseSetDX('${grid}')">${msg.ctxSetDX}</button>
       </div>`;
 

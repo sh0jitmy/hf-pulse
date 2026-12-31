@@ -613,6 +613,24 @@ func (s *UIServer) handleMobileSimulator(w http.ResponseWriter, r *http.Request)
 	if mode == "" {
 		mode = "HFIP12"
 	}
+	headingDeg := 0.0
+	if raw := strings.TrimSpace(q.Get("heading_deg")); raw != "" {
+		if v, err := strconv.ParseFloat(raw, 64); err == nil {
+			for v < 0 {
+				v += 360
+			}
+			for v >= 360 {
+				v -= 360
+			}
+			headingDeg = v
+		}
+	}
+	speedKmh := 0.0
+	if raw := strings.TrimSpace(q.Get("speed_kmh")); raw != "" {
+		if v, err := strconv.ParseFloat(raw, 64); err == nil && v >= 0 {
+			speedKmh = v
+		}
+	}
 
 	data := map[string]any{
 		"Callsign":       callsign,
@@ -625,6 +643,8 @@ func (s *UIServer) handleMobileSimulator(w http.ResponseWriter, r *http.Request)
 		"AntennaHeightM": heightM,
 		"AttenuationDB":  attenDB,
 		"Mode":           mode,
+		"HeadingDeg":     headingDeg,
+		"SpeedKmh":       speedKmh,
 	}
 
 	if s.deps.Predict == nil {
