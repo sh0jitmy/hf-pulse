@@ -1200,6 +1200,7 @@
     renderMobileMarkersFromState();
     renderMobileStationList();
     renderMobileCoverageFromMeta();
+    refreshReachAndInboundTabs(false);
 
     // Every 4 ticks, persist moved coordinates and refresh bidirectional advisor if user isn't typing
     if (state.autoMoveTicks % 4 === 0) {
@@ -1328,6 +1329,71 @@
     loadReferenceStations();
     renderMobileCoverageFromMeta();
   };
+
+  function syncSimulatorMetaToStateMobiles() {
+    const meta = document.getElementById('mobileCoverageMeta');
+    if (!meta || !state.mobiles || state.mobiles.length === 0) return;
+
+    const txCall = (meta.dataset.callsign || '').toUpperCase();
+    if (txCall) {
+      const m = state.mobiles.find((x) => (x.callsign || '').toUpperCase() === txCall);
+      if (m) {
+        const lat = Number(meta.dataset.lat);
+        const lon = Number(meta.dataset.lon);
+        if (!Number.isNaN(lat) && !Number.isNaN(lon)) {
+          m.lat = lat;
+          m.lon = lon;
+          m.grid = meta.dataset.grid || latLonToGrid4(lat, lon);
+        }
+        const fKHz = Number(meta.dataset.freqKhz);
+        if (!Number.isNaN(fKHz) && fKHz > 0) m.freq_khz = fKHz;
+        const pW = Number(meta.dataset.powerW);
+        if (!Number.isNaN(pW) && pW > 0) m.power_w = pW;
+        if (meta.dataset.antenna) m.antenna = meta.dataset.antenna;
+        const hM = Number(meta.dataset.heightM);
+        if (!Number.isNaN(hM) && hM > 0) m.antenna_height_m = hM;
+        const att = Number(meta.dataset.attenDb);
+        if (!Number.isNaN(att) && att >= 0) m.attenuation_db = att;
+        const hdg = Number(meta.dataset.headingDeg);
+        if (!Number.isNaN(hdg)) m.heading_deg = hdg;
+        const spd = Number(meta.dataset.speedKmh);
+        if (!Number.isNaN(spd) && spd >= 0) m.speed_kmh = spd;
+        if (meta.dataset.mode) m.mode = meta.dataset.mode;
+      }
+    }
+
+    if (meta.dataset.hasRx === '1' && meta.dataset.rxCallsign) {
+      const rxCall = meta.dataset.rxCallsign.toUpperCase();
+      const rm = state.mobiles.find((x) => (x.callsign || '').toUpperCase() === rxCall);
+      if (rm) {
+        const rLat = Number(meta.dataset.rxLat);
+        const rLon = Number(meta.dataset.rxLon);
+        if (!Number.isNaN(rLat) && !Number.isNaN(rLon)) {
+          rm.lat = rLat;
+          rm.lon = rLon;
+          rm.grid = latLonToGrid4(rLat, rLon);
+        }
+        const rpW = Number(meta.dataset.rxPowerW);
+        if (!Number.isNaN(rpW) && rpW > 0) rm.power_w = rpW;
+        if (meta.dataset.rxAntenna) rm.antenna = meta.dataset.rxAntenna;
+        const rhM = Number(meta.dataset.rxHeightM);
+        if (!Number.isNaN(rhM) && rhM > 0) rm.antenna_height_m = rhM;
+        const ratt = Number(meta.dataset.rxAttenDb);
+        if (!Number.isNaN(ratt) && ratt >= 0) rm.attenuation_db = ratt;
+      }
+    }
+  }
+
+  function refreshReachAndInboundTabs(forceAll) {
+    const dockReach = document.getElementById('dockReach');
+    const dockInbound = document.getElementById('dockInbound');
+    if (forceAll || (dockReach && dockReach.classList.contains('active'))) {
+      window.hfPulseRefreshReachTab();
+    }
+    if (forceAll || (dockInbound && dockInbound.classList.contains('active'))) {
+      window.hfPulseRefreshInboundTab();
+    }
+  }
 
   function populateReachAnchorSelect() {
     const mobiles = state.mobiles || [];
@@ -2242,6 +2308,7 @@
       populateReachAnchorSelect();
       populateVoacapStationSelects();
       renderMobileMarkersFromState();
+      refreshReachAndInboundTabs(true);
     } catch (_err) {
       // Ignore transient errors
     }
@@ -2684,10 +2751,14 @@
       updateQTHTooltip();
     }
     if (ev.detail && ev.detail.target && ev.detail.target.id === 'dockMobileBody') {
+      syncSimulatorMetaToStateMobiles();
       renderMobileStationList();
       populateSimStationSelects();
+      populateReachAnchorSelect();
       syncAutoMoveControls();
+      renderMobileMarkersFromState();
       renderMobileCoverageFromMeta();
+      refreshReachAndInboundTabs(true);
       if (state.pendingFocusFreq) {
         state.pendingFocusFreq = false;
         const freqEl = document.getElementById('mobFreqInput');
