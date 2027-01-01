@@ -1230,11 +1230,12 @@
     renderMobileCoverageFromMeta();
   };
 
-  function buildCoverageEntry(label, role, cov) {
+  function buildCoverageEntry(label, role, cov, callsign) {
     const z = cov.zones;
     const tier1 = z.coverage_tier || classifySNRToTier(z.est_one_hop_snr_db);
     return {
       label: label,
+      callsign: (callsign || '').toUpperCase(),
       role: role,
       lat: cov.lat,
       lon: cov.lon,
@@ -1396,17 +1397,17 @@
       const tier1 = z.coverage_tier || classifySNRToTier(z.est_one_hop_snr_db);
 
       if (showTx) {
-        state.activeCoverage = buildCoverageEntry(`${msg.fwdTxTag} (${meta.dataset.callsign || 'Station'})`, 'tx', txCov);
+        state.activeCoverage = buildCoverageEntry(`${msg.fwdTxTag} (${meta.dataset.callsign || 'Station'})`, 'tx', txCov, meta.dataset.callsign || '');
         drawCoverageRings(txCov, 'tx');
       }
       if (showRx && rxCov) {
-        state.activeRxCoverage = buildCoverageEntry(`${msg.revTxTag} (${meta.dataset.rxCallsign || 'Partner'})`, 'rx', rxCov);
+        state.activeRxCoverage = buildCoverageEntry(`${msg.revTxTag} (${meta.dataset.rxCallsign || 'Partner'})`, 'rx', rxCov, meta.dataset.rxCallsign || '');
         drawCoverageRings(rxCov, 'rx');
       }
       for (let i = 0; i < pinnedStations.length; i++) {
         const pc = pinnedCovs[i];
         if (!pc) continue;
-        state.pinnedCoverages.push(buildCoverageEntry(`👁 ${pinnedStations[i].callsign}`, 'pinned', pc));
+        state.pinnedCoverages.push(buildCoverageEntry(`👁 ${pinnedStations[i].callsign}`, 'pinned', pc, pinnedStations[i].callsign));
         drawCoverageRings(pc, 'pinned');
       }
 
@@ -2383,8 +2384,51 @@
 
   map.on('zoomend', refreshMapData);
 
+  // Snap cursor to nearest managed/active/SDR station within maxDistPx on screen
+  function findNearestStationAtPixel(latlng, maxDistPx) {
+    const cursorPt = map.latLngToContainerPoint(latlng);
+    const pool = [];
+    const seen = new Set();
+    const pushStation = (callsign, grid, lat, lon) => {
+      const c = String(callsign || '').trim();
+      if (!c || Number.isNaN(lat) || Number.isNaN(lon)) return;
+      const key = c.toUpperCase();
+      if (seen.has(key)) return;
+      seen.add(key);
+      pool.push({ callsign: c, grid: grid || latLonToGrid4(lat, lon), lat, lon });
+    };
+
+    const meta = document.getElementById('mobileCoverageMeta');
+    if (meta && meta.dataset.callsign) {
+      pushStation(meta.dataset.callsign, meta.dataset.grid, Number(meta.dataset.lat), Number(meta.dataset.lon));
+    }
+    if (meta && meta.dataset.hasRx === '1' && meta.dataset.rxCallsign) {
+      pushStation(meta.dataset.rxCallsign, '', Number(meta.dataset.rxLat), Number(meta.dataset.rxLon));
+    }
+    for (const m of (state.mobiles || [])) {
+      pushStation(m.callsign, m.grid, Number(m.lat), Number(m.lon));
+    }
+    for (const n of (state.nodes || [])) {
+      pushStation(n.node_id, n.grid, Number(n.lat), Number(n.lon));
+    }
+
+    let best = null;
+    let bestPx = maxDistPx;
+    for (const st of pool) {
+      for (const lonShift of [0, 360]) {
+        const pt = map.latLngToContainerPoint([st.lat, st.lon + lonShift]);
+        const dPx = Math.hypot(pt.x - cursorPt.x, pt.y - cursorPt.y);
+        if (dPx <= bestPx) {
+          bestPx = dPx;
+          best = st;
+        }
+      }
+    }
+    return best;
+  }
+
   // Evaluate reception quality at cursor position for a single coverage footprint
-  function formatCoverageHudLine(cov, lat, normLon, gridAtCursor) {
+  function formatCoverageHudLine(cov, lat, normLon, targetHTML) {
     const { dist, az } = haversineKmAndBearing(cov.lat, cov.lon, lat, normLon);
     const maxR = Math.max(cov.twoHopKM || 0, cov.oneHopKM || 0, cov.groundKM || 0);
     if (maxR <= 0 || dist > maxR * 1.05) {
@@ -2443,12 +2487,12 @@
     const roleAccent = cov.role === 'rx' ? 'color:#d8b4fe;' : (cov.role === 'pinned' ? 'color:#38bdf8;' : '');
 
     return `<div><span style="display:inline-block;background:${col};color:${tier === 'weak' || tier === 'closed' ? '#f8fafc' : '#022c14'};padding:1px 7px;border-radius:4px;font-weight:700;margin-right:8px;">${tText}</span>`
-      + `<strong style="${roleAccent}">${cov.label}</strong> (${cov.band}) → <code>${gridAtCursor}</code> · <strong>${Math.round(dist)} km</strong> (Az ${Math.round(az)}°) · ${zoneName}`
+      + `<strong style="${roleAccent}">${cov.label}</strong> (${cov.band}) → ${targetHTML} · <strong>${Math.round(dist)} km</strong> (Az ${Math.round(az)}°) · ${zoneName}`
       + ` · S/N <strong>${snr.toFixed(1)} dB</strong> · C/N <strong>${cn.toFixed(1)} dB</strong> · E <strong>${field.toFixed(1)} dBµV/m</strong> · <strong>${smeter}</strong>`
       + (kbps > 0 ? ` · HF-IP <strong>~${kbps.toFixed(1)} kbps</strong>` : '') + '</div>';
   }
 
-  // Real-time bidirectional reception quality readout at cursor position inside active coverage zones
+  // Real-time bidirectional reception quality readout at cursor position (snaps to nearby stations)
   map.on('mousemove', (ev) => {
     const hud = document.getElementById('cursorQualityHud');
     const candidates = [];
@@ -2459,12 +2503,31 @@
       hideCursorQualityHud();
       return;
     }
-    const normLon = ((ev.latlng.lng + 180) % 360 + 360) % 360 - 180;
-    const gridAtCursor = latLonToGrid4(ev.latlng.lat, normLon);
+
+    const snapped = findNearestStationAtPixel(ev.latlng, 24);
+    const evalLat = snapped ? snapped.lat : ev.latlng.lat;
+    const evalLon = snapped ? snapped.lon : (((ev.latlng.lng + 180) % 360 + 360) % 360 - 180);
+    const gridAtCursor = snapped ? snapped.grid : latLonToGrid4(evalLat, evalLon);
+    const targetHTML = snapped
+      ? `<strong style="color:#fde047;">🎯 ${snapped.callsign}</strong> (<code>${gridAtCursor}</code>)`
+      : `<code>${gridAtCursor}</code> (${evalLat.toFixed(2)}°, ${evalLon.toFixed(2)}°)`;
+
+    const snappedCallUp = snapped ? snapped.callsign.toUpperCase() : '';
     const lines = [];
     for (const cov of candidates) {
-      const line = formatCoverageHudLine(cov, ev.latlng.lat, normLon, gridAtCursor);
+      // Skip self-to-self (0 km) line when hovering directly over a station if other coverages exist
+      if (snappedCallUp && cov.callsign && cov.callsign === snappedCallUp && candidates.length > 1) {
+        continue;
+      }
+      const line = formatCoverageHudLine(cov, evalLat, evalLon, targetHTML);
       if (line) lines.push(line);
+    }
+    if (lines.length === 0 && snapped) {
+      // Fallback: if all other coverages were out of range, show the snapped station's own info
+      for (const cov of candidates) {
+        const line = formatCoverageHudLine(cov, evalLat, evalLon, targetHTML);
+        if (line) lines.push(line);
+      }
     }
     if (lines.length === 0) {
       hideCursorQualityHud();
