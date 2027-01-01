@@ -777,6 +777,18 @@ func (s *UIServer) handleMobileSimulator(w http.ResponseWriter, r *http.Request)
 			if adv, _, aerr := s.deps.Predict.StationPairAdvisor(r.Context(), fromSt, toSt); aerr == nil {
 				data["Advisor"] = &adv
 			}
+			if rxCov, _, rerr := s.deps.Predict.MobileCoverage(r.Context(), domain.MobileCoverageRequest{
+				Lat:            rxLat,
+				Lon:            rxLon,
+				FreqKHz:        freqKHz,
+				PowerW:         rxPowerW,
+				Antenna:        rxAntenna,
+				AntennaHeightM: rxHeightM,
+				AttenuationDB:  rxAttenDB,
+				BandwidthHz:    domain.BandwidthForMode(mode),
+			}); rerr == nil {
+				data["RXCoverage"] = &rxCov
+			}
 		}
 	}
 	s.renderPartial(w, r, "mobile_simulator.html", data)

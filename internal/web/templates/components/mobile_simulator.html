@@ -16,6 +16,10 @@
      data-rx-callsign="{{.RXCallsign}}"
      data-rx-lat="{{if .HasRX}}{{printf "%.4f" .RXLat}}{{end}}"
      data-rx-lon="{{if .HasRX}}{{printf "%.4f" .RXLon}}{{end}}"
+     data-rx-power-w="{{printf "%.0f" .RXPowerW}}"
+     data-rx-antenna="{{.RXAntenna}}"
+     data-rx-height-m="{{printf "%.1f" .RXHeightM}}"
+     data-rx-atten-db="{{printf "%.1f" .RXAttenDB}}"
      data-rx-zone="{{if .Advisor}}{{.Advisor.Forward.TargetZone}}{{end}}"
      data-rx-snr="{{if .Advisor}}{{printf "%.1f" .Advisor.Forward.SNR}}{{end}}"
      data-rx-rel="{{if .Advisor}}{{.Advisor.Forward.ReliabilityPct}}{{end}}"
@@ -28,6 +32,23 @@
         <button type="button" class="badge" style="cursor:pointer;background:#0ea5e9;color:#04101d;font-weight:700;border:none;padding:3px 8px;" onclick="window.hfPulseSwapSimStations && window.hfPulseSwapSimStations()">{{t .Lang "mobile_swap_dir"}}</button>
         <select id="simToStationSel" onchange="window.hfPulseSelectSimStation && window.hfPulseSelectSimStation('to', this.value)" aria-label="RX Partner Station"></select>
       </span>
+      <span id="covViewModeBar" style="display:flex;gap:3px;align-items:center;flex-wrap:wrap;">
+        <span class="muted-note" style="font-size:11px;">{{t .Lang "cov_mode_label"}}</span>
+        <button type="button" class="badge cov-mode-btn" data-cov-mode="tx" onclick="window.hfPulseSetCoverageViewMode && window.hfPulseSetCoverageViewMode('tx')" style="cursor:pointer;padding:2px 7px;">{{t .Lang "cov_mode_tx"}}</button>
+        <button type="button" class="badge cov-mode-btn" data-cov-mode="rx" onclick="window.hfPulseSetCoverageViewMode && window.hfPulseSetCoverageViewMode('rx')" style="cursor:pointer;padding:2px 7px;">{{t .Lang "cov_mode_rx"}}</button>
+        <button type="button" class="badge cov-mode-btn" data-cov-mode="both" onclick="window.hfPulseSetCoverageViewMode && window.hfPulseSetCoverageViewMode('both')" style="cursor:pointer;padding:2px 7px;">{{t .Lang "cov_mode_both"}}</button>
+      </span>
+      <span style="display:flex;gap:4px;align-items:center;flex-wrap:wrap;">
+        <button type="button" id="mobileAutoMoveBtn" class="badge" onclick="window.hfPulseToggleAutoMove && window.hfPulseToggleAutoMove()" style="cursor:pointer;background:#16a34a;color:#022c14;font-weight:700;border:none;padding:3px 8px;">{{t .Lang "mobile_automove_play"}}</button>
+        <select id="mobileAutoMoveScale" onchange="window.hfPulseSetAutoMoveScale && window.hfPulseSetAutoMoveScale(this.value)" aria-label="Auto-Move Speed" style="font-size:11px;padding:2px 4px;">
+          <option value="1">×1 (Real)</option>
+          <option value="10">×10</option>
+          <option value="60" selected>×60 (1s=1m)</option>
+          <option value="300">×300 (1s=5m)</option>
+          <option value="1800">×1800 (1s=30m)</option>
+        </select>
+        <span id="mobileAutoMoveClock" class="muted-note" style="font-size:11px;"></span>
+      </span>
     </div>
     <form class="inline-form" id="mobileSimForm"
           style="display:grid;grid-template-columns:repeat(auto-fit,minmax(105px,1fr));gap:6px;margin-bottom:6px;"
@@ -37,10 +58,12 @@
       <input type="hidden" id="mobRxCallInput" name="rx_callsign" value="{{.RXCallsign}}" />
       <input type="hidden" id="mobRxLatInput" name="rx_lat" value="{{if .HasRX}}{{printf "%.4f" .RXLat}}{{end}}" />
       <input type="hidden" id="mobRxLonInput" name="rx_lon" value="{{if .HasRX}}{{printf "%.4f" .RXLon}}{{end}}" />
+      {{if not .HasRX}}
       <input type="hidden" id="mobRxPowerInput" name="rx_power_w" value="{{printf "%.0f" .RXPowerW}}" />
       <input type="hidden" id="mobRxAntInput" name="rx_antenna" value="{{.RXAntenna}}" />
       <input type="hidden" id="mobRxHeightInput" name="rx_height_m" value="{{printf "%.1f" .RXHeightM}}" />
       <input type="hidden" id="mobRxAttenInput" name="rx_atten_db" value="{{printf "%.1f" .RXAttenDB}}" />
+      {{end}}
 
       <label class="field-label" style="flex-direction:column;align-items:flex-start;">
         <span>{{t .Lang "mobile_callsign"}}</span>
@@ -109,6 +132,41 @@
       <div style="display:flex;align-items:flex-end;">
         <button type="button" style="width:100%;" onclick="window.hfPulseSaveMobile && window.hfPulseSaveMobile(this.form)">{{t .Lang "mobile_save_map"}}</button>
       </div>
+      {{if .HasRX}}
+      <div style="grid-column:1 / -1;background:rgba(192,132,252,0.09);border:1px dashed rgba(192,132,252,0.45);border-radius:6px;padding:6px 8px;display:flex;gap:8px;align-items:flex-end;flex-wrap:wrap;">
+        <div style="font-size:11px;min-width:165px;">
+          <strong style="color:#d8b4fe;">📡 Rev TX: {{.RXCallsign}}</strong>
+          <div class="muted-note" style="font-size:10px;">{{t .Lang "mobile_rx_quick_title"}}</div>
+        </div>
+        <label class="field-label" style="flex-direction:column;align-items:flex-start;width:78px;">
+          <span>{{t .Lang "mobile_power_w"}}</span>
+          <input id="mobRxPowerInput" name="rx_power_w" type="number" step="any" min="1" max="1500" value="{{printf "%.0f" .RXPowerW}}" onchange="this.form.requestSubmit()" style="width:100%;" />
+        </label>
+        <label class="field-label" style="flex-direction:column;align-items:flex-start;width:118px;">
+          <span>{{t .Lang "mobile_antenna"}}</span>
+          <select id="mobRxAntInput" name="rx_antenna" onchange="this.form.requestSubmit()" style="width:100%;">
+            <option value="whip"{{if eq .RXAntenna "whip"}} selected{{end}}>Whip (Mobile)</option>
+            <option value="vertical"{{if eq .RXAntenna "vertical"}} selected{{end}}>Vertical</option>
+            <option value="dipole"{{if eq .RXAntenna "dipole"}} selected{{end}}>Dipole</option>
+            <option value="inverted_v"{{if eq .RXAntenna "inverted_v"}} selected{{end}}>Inverted-V</option>
+            <option value="efhw"{{if eq .RXAntenna "efhw"}} selected{{end}}>EFHW</option>
+            <option value="loop"{{if eq .RXAntenna "loop"}} selected{{end}}>Mag Loop</option>
+            <option value="yagi"{{if eq .RXAntenna "yagi"}} selected{{end}}>Yagi</option>
+          </select>
+        </label>
+        <label class="field-label" style="flex-direction:column;align-items:flex-start;width:72px;">
+          <span>{{t .Lang "mobile_height_m"}}</span>
+          <input id="mobRxHeightInput" name="rx_height_m" type="number" step="any" min="0.5" max="60" value="{{printf "%.1f" .RXHeightM}}" onchange="this.form.requestSubmit()" style="width:100%;" />
+        </label>
+        <label class="field-label" style="flex-direction:column;align-items:flex-start;width:72px;">
+          <span>{{t .Lang "mobile_atten_db"}}</span>
+          <input id="mobRxAttenInput" name="rx_atten_db" type="number" step="any" min="0" max="40" value="{{printf "%.1f" .RXAttenDB}}" onchange="this.form.requestSubmit()" style="width:100%;" />
+        </label>
+        <div>
+          <button type="button" onclick="window.hfPulseSaveRxStation && window.hfPulseSaveRxStation(this.form)" style="background:rgba(192,132,252,0.22);color:#f3e8ff;border:1px solid rgba(192,132,252,0.5);border-radius:4px;padding:4px 8px;font-size:11px;cursor:pointer;">{{t .Lang "mobile_save_rx"}}</button>
+        </div>
+      </div>
+      {{end}}
     </form>
 
     <div style="display:flex;gap:4px;flex-wrap:wrap;margin-bottom:6px;align-items:center;">
@@ -127,7 +185,7 @@
     <p class="badge bad">{{.ErrorMsg}}</p>
     {{else if .Coverage}}
     <div style="background:rgba(22,163,74,0.12);border:1px solid rgba(22,163,74,0.45);border-radius:8px;padding:7px 10px;margin-bottom:6px;font-size:12px;">
-      <strong style="color:#4ade80;">📡 {{t .Lang "mobile_coverage_summary"}} ({{.Callsign}} · {{.Coverage.Grid}} · {{printf "%.1f" .Coverage.FreqKHz}} kHz / {{.Coverage.Zones.Band}})</strong><br/>
+      <strong style="color:#4ade80;">📡 {{t .Lang "mobile_fwd_cov_summary"}} ({{.Callsign}} · {{.Coverage.Grid}} · {{printf "%.1f" .Coverage.FreqKHz}} kHz / {{.Coverage.Zones.Band}})</strong><br/>
       <span>
         {{t .Lang "cov_ground"}}: <strong>0–{{printf "%.0f" .Coverage.Zones.GroundWaveKM}} km</strong> ·
         {{if .Coverage.Zones.NVISActive}}<strong>NVIS (Skip 0 km)</strong>{{else}}{{t .Lang "cov_skip"}}: <strong>{{printf "%.0f" .Coverage.Zones.GroundWaveKM}}–{{printf "%.0f" .Coverage.Zones.SkipZoneOuterKM}} km</strong>{{end}} ·
@@ -135,6 +193,17 @@
         {{t .Lang "cov_2hop"}}: <strong>{{if gt .Coverage.Zones.TwoHopOuterKM 0.0}}~{{printf "%.0f" .Coverage.Zones.TwoHopOuterKM}} km{{else}}-{{end}}</strong>
         · BW {{printf "%.1f" (div1000 .Coverage.BandwidthHz)}} kHz
       </span>
+      {{if .RXCoverage}}
+      <div style="margin-top:4px;padding-top:4px;border-top:1px dashed rgba(192,132,252,0.4);">
+        <strong style="color:#d8b4fe;">📡 {{t .Lang "mobile_rev_cov_summary"}} ({{.RXCallsign}} · {{.RXCoverage.Grid}} · {{printf "%.0f" .RXPowerW}}W {{.RXAntenna}})</strong><br/>
+        <span>
+          {{t .Lang "cov_ground"}}: <strong>0–{{printf "%.0f" .RXCoverage.Zones.GroundWaveKM}} km</strong> ·
+          {{if .RXCoverage.Zones.NVISActive}}<strong>NVIS (Skip 0 km)</strong>{{else}}{{t .Lang "cov_skip"}}: <strong>{{printf "%.0f" .RXCoverage.Zones.GroundWaveKM}}–{{printf "%.0f" .RXCoverage.Zones.SkipZoneOuterKM}} km</strong>{{end}} ·
+          {{t .Lang "cov_1hop"}}: <strong>{{if gt .RXCoverage.Zones.OneHopOuterKM 0.0}}~{{printf "%.0f" .RXCoverage.Zones.OneHopOuterKM}} km{{else}}Closed{{end}}</strong> ·
+          {{t .Lang "cov_2hop"}}: <strong>{{if gt .RXCoverage.Zones.TwoHopOuterKM 0.0}}~{{printf "%.0f" .RXCoverage.Zones.TwoHopOuterKM}} km{{else}}-{{end}}</strong>
+        </span>
+      </div>
+      {{end}}
     </div>
 
     {{if .Advisor}}
@@ -199,7 +268,10 @@
   </div>
 
   <div>
-    <div class="section-title" style="margin-top:0;">{{t .Lang "mobile_list_title"}}</div>
+    <div class="section-title" style="margin-top:0;display:flex;justify-content:space-between;align-items:center;gap:6px;flex-wrap:wrap;">
+      <span>{{t .Lang "mobile_list_title"}}</span>
+      <span id="pinnedOverlayStatus" class="muted-note" style="font-size:11px;font-weight:400;"></span>
+    </div>
     <div id="mobileStationList" style="margin-bottom:10px;">
       <p class="muted-note">Loading stations...</p>
     </div>

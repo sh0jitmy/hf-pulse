@@ -187,6 +187,30 @@ func (s *Service) StationPairAdvisor(ctx context.Context, from, to domain.Mobile
 	return res, meta, nil
 }
 
+// EvaluateMultiStation evaluates 1:N (Multicast/Broadcast) or N:1 (Base RX Watch) link quality
+// across a group of peer stations using the latest SpaceWeather.
+func (s *Service) EvaluateMultiStation(ctx context.Context, mode string, anchor domain.MobileStation, peers []domain.MobileStation) (domain.MultiStationEvalResult, domain.ResponseMeta, error) {
+	now := time.Now().UTC()
+	sw, meta := s.currentSpaceWeatherAndMeta(ctx, now)
+	res, err := domain.EvaluateMultiStationLinks(mode, anchor, peers, sw, s.predictor.ModelVersion(), now)
+	if err != nil {
+		return domain.MultiStationEvalResult{}, meta, err
+	}
+	return res, meta, nil
+}
+
+// StationReachability evaluates both Outbound (1->N footprint inclusion) and Inbound (N->1 local reception)
+// for a single anchor station against peer stations.
+func (s *Service) StationReachability(ctx context.Context, station domain.MobileStation, peers []domain.MobileStation) (domain.StationReachabilityResult, domain.ResponseMeta, error) {
+	now := time.Now().UTC()
+	sw, meta := s.currentSpaceWeatherAndMeta(ctx, now)
+	res, err := domain.EvaluateStationReachability(station, peers, sw, s.predictor.ModelVersion(), now)
+	if err != nil {
+		return domain.StationReachabilityResult{}, meta, err
+	}
+	return res, meta, nil
+}
+
 // SolarHistoryAndForecast returns historical SSN/SFI observations (facts, merged with
 // the bundled Solar Cycle 24-25 baseline when DB history is sparse) and time-series forecast (model).
 func (s *Service) SolarHistoryAndForecast(ctx context.Context, historyDays, forecastDays int) (domain.SolarSeriesResult, domain.ResponseMeta, error) {

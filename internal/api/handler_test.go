@@ -329,6 +329,41 @@ func TestAPIEndpointsAndAcceptanceCriteria(t *testing.T) {
 	assert.Len(t, advResp.Advisor.PowerOptions, 6)
 	assert.Len(t, advResp.Advisor.AntennaOptions, 7)
 
+	mcPayload := `{"mode":"1_to_n","anchor":{"callsign":"JA1HQ","lat":35.68,"lon":139.77,"freq_khz":7074,"power_w":100,"antenna":"yagi","antenna_height_m":15,"attenuation_db":1,"mode":"HFIP12"}}`
+	res, err = client.Post(ts.URL+"/v1/predict/multicast", "application/json", bytes.NewBufferString(mcPayload))
+	require.NoError(t, err)
+	assert.Equal(t, http.StatusOK, res.StatusCode)
+	var mcResp struct {
+		Multicast domain.MultiStationEvalResult `json:"multicast"`
+	}
+	require.NoError(t, json.NewDecoder(res.Body).Decode(&mcResp))
+	_ = res.Body.Close()
+	assert.Equal(t, domain.MultiLinkModeOneToN, mcResp.Multicast.Mode)
+	assert.GreaterOrEqual(t, mcResp.Multicast.TotalCount, 2)
+	assert.NotEmpty(t, mcResp.Multicast.BestCommonBand)
+
+	mcRxPayload := `{"mode":"n_to_1","anchor":{"callsign":"JA1HQ","lat":35.68,"lon":139.77,"freq_khz":7074,"power_w":100,"antenna":"yagi","antenna_height_m":15,"attenuation_db":1,"mode":"HFIP12"}}`
+	res, err = client.Post(ts.URL+"/v1/predict/multicast", "application/json", bytes.NewBufferString(mcRxPayload))
+	require.NoError(t, err)
+	assert.Equal(t, http.StatusOK, res.StatusCode)
+	require.NoError(t, json.NewDecoder(res.Body).Decode(&mcResp))
+	_ = res.Body.Close()
+	assert.Equal(t, domain.MultiLinkModeNToOne, mcResp.Multicast.Mode)
+	assert.GreaterOrEqual(t, mcResp.Multicast.TotalCount, 2)
+
+	reachPayload := `{"station":{"callsign":"JA1HQ","lat":35.68,"lon":139.77,"freq_khz":7074,"power_w":100,"antenna":"yagi","antenna_height_m":15,"attenuation_db":1,"mode":"HFIP12"}}`
+	res, err = client.Post(ts.URL+"/v1/predict/station-reach", "application/json", bytes.NewBufferString(reachPayload))
+	require.NoError(t, err)
+	assert.Equal(t, http.StatusOK, res.StatusCode)
+	var reachResp struct {
+		Reachability domain.StationReachabilityResult `json:"reachability"`
+	}
+	require.NoError(t, json.NewDecoder(res.Body).Decode(&reachResp))
+	_ = res.Body.Close()
+	assert.Equal(t, "JA1HQ", reachResp.Reachability.StationCallsign)
+	assert.GreaterOrEqual(t, reachResp.Reachability.Outbound.TotalCount, 2)
+	assert.GreaterOrEqual(t, reachResp.Reachability.Inbound.TotalCount, 2)
+
 	res, err = client.Get(ts.URL + "/v1/space-weather/history?days=4015&forecast_days=30&algo=ensemble-ml")
 	require.NoError(t, err)
 	assert.Equal(t, http.StatusOK, res.StatusCode)
