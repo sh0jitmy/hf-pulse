@@ -30,6 +30,10 @@
       showCoverage: 'Show',
       pinCovOn: '👁 Overlay ON',
       pinCovOff: '👁 Overlay',
+      fwdTxTag: 'Fwd TX',
+      revTxTag: 'Rev TX',
+      autoMovePlay: '▶ Auto-Move',
+      autoMovePause: '⏸ Pause',
       deleteBtn: 'Del',
       noMobiles: 'No mobile stations saved yet. Right-click the map to place one.',
       ctxPlaceMobile: '📡 Place Station Here (Coverage)',
@@ -77,6 +81,10 @@
       showCoverage: '覆域表示',
       pinCovOn: '👁 重ね表示中',
       pinCovOff: '👁 重ね表示',
+      fwdTxTag: '往路TX',
+      revTxTag: '復路TX',
+      autoMovePlay: '▶ 自動移動',
+      autoMovePause: '⏸ 一時停止',
       deleteBtn: '削除',
       noMobiles: '登録された移動局がありません。地図上で右クリックして配置してください。',
       ctxPlaceMobile: '📡 ここへ局を配置（覆域表示）',
@@ -202,6 +210,11 @@
     coverageViewMode: 'both',
     pinnedCoverageIds: new Set(),
     pinnedCoverages: [],
+    autoMoveRunning: false,
+    autoMoveScale: 60,
+    autoMoveElapsedSec: 0,
+    autoMoveTicks: 0,
+    autoMoveTimer: null,
     worldGeoJSON: null
   };
 
@@ -1005,6 +1018,188 @@
     }
   };
 
+  function advanceLatLon(lat, lon, headingDeg, distKm) {
+    const R = 6371.0;
+    const toRad = Math.PI / 180;
+    const toDeg = 180 / Math.PI;
+    const ang = distKm / R;
+    const brng = headingDeg * toRad;
+    const p1 = lat * toRad;
+    const l1 = lon * toRad;
+    const sinP2 = Math.sin(p1) * Math.cos(ang) + Math.cos(p1) * Math.sin(ang) * Math.cos(brng);
+    const p2 = Math.asin(Math.max(-1, Math.min(1, sinP2)));
+    const l2 = l1 + Math.atan2(
+      Math.sin(brng) * Math.sin(ang) * Math.cos(p1),
+      Math.cos(ang) - Math.sin(p1) * Math.sin(p2)
+    );
+    const nextLat = Math.max(-85, Math.min(85, p2 * toDeg));
+    const nextLon = (((l2 * toDeg) + 180) % 360 + 360) % 360 - 180;
+    return { lat: nextLat, lon: nextLon };
+  }
+
+  function formatSimElapsed(sec) {
+    if (!sec || sec <= 0) return '';
+    const mins = Math.floor(sec / 60);
+    const hrs = Math.floor(mins / 60);
+    const remM = mins % 60;
+    if (hrs > 0) return `+${hrs}h${String(remM).padStart(2, '0')}m`;
+    if (mins > 0) return `+${mins}m`;
+    return `+${Math.floor(sec)}s`;
+  }
+
+  function syncAutoMoveControls() {
+    const btn = document.getElementById('mobileAutoMoveBtn');
+    if (btn) {
+      btn.textContent = state.autoMoveRunning ? msg.autoMovePause : msg.autoMovePlay;
+      btn.style.background = state.autoMoveRunning ? '#f59e0b' : '#16a34a';
+      btn.style.color = '#04101d';
+    }
+    const sel = document.getElementById('mobileAutoMoveScale');
+    if (sel) {
+      sel.value = String(state.autoMoveScale);
+    }
+    const clk = document.getElementById('mobileAutoMoveClock');
+    if (clk) {
+      clk.textContent = formatSimElapsed(state.autoMoveElapsedSec);
+    }
+  }
+
+  async function persistMovedStations() {
+    const mobiles = state.mobiles || [];
+    for (const m of mobiles) {
+      if ((Number(m.speed_kmh) || 0) <= 0 || m.locked) continue;
+      try {
+        await fetch('/v1/mobiles', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(m)
+        });
+      } catch (_err) {
+        // Ignore transient network errors
+      }
+    }
+  }
+
+  async function stepAutoMove() {
+    if (!state.autoMoveRunning) return;
+    const dtSimSec = 1.0 * state.autoMoveScale;
+    state.autoMoveElapsedSec += dtSimSec;
+    state.autoMoveTicks += 1;
+
+    const meta = document.getElementById('mobileCoverageMeta');
+    const activeTxCall = meta ? (meta.dataset.callsign || '').toUpperCase() : '';
+    const activeRxCall = meta ? (meta.dataset.rxCallsign || '').toUpperCase() : '';
+    let txUpdatedFromList = false;
+    let rxUpdatedFromList = false;
+    let anyMoved = false;
+
+    for (const m of (state.mobiles || [])) {
+      const spd = Number(m.speed_kmh) || 0;
+      if (spd <= 0 || m.locked) continue;
+      const distKm = spd * (dtSimSec / 3600.0);
+      const next = advanceLatLon(Number(m.lat), Number(m.lon), Number(m.heading_deg) || 0, distKm);
+      m.lat = next.lat;
+      m.lon = next.lon;
+      m.grid = latLonToGrid4(next.lat, next.lon);
+      anyMoved = true;
+
+      const cUp = (m.callsign || '').toUpperCase();
+      if (cUp && cUp === activeTxCall) {
+        txUpdatedFromList = true;
+        if (meta) {
+          meta.dataset.lat = next.lat.toFixed(4);
+          meta.dataset.lon = next.lon.toFixed(4);
+          meta.dataset.grid = m.grid;
+        }
+        const latEl = document.getElementById('mobLatInput');
+        const lonEl = document.getElementById('mobLonInput');
+        if (latEl && document.activeElement !== latEl) latEl.value = next.lat.toFixed(4);
+        if (lonEl && document.activeElement !== lonEl) lonEl.value = next.lon.toFixed(4);
+        state.txLat = next.lat;
+        state.txLon = next.lon;
+        state.txGrid = m.grid;
+      }
+      if (cUp && cUp === activeRxCall) {
+        rxUpdatedFromList = true;
+        if (meta) {
+          meta.dataset.rxLat = next.lat.toFixed(4);
+          meta.dataset.rxLon = next.lon.toFixed(4);
+        }
+        const rLatEl = document.getElementById('mobRxLatInput');
+        const rLonEl = document.getElementById('mobRxLonInput');
+        if (rLatEl) rLatEl.value = next.lat.toFixed(4);
+        if (rLonEl) rLonEl.value = next.lon.toFixed(4);
+        state.rxLat = next.lat;
+        state.rxLon = next.lon;
+        state.rxGrid = m.grid;
+      }
+    }
+
+    // Also advance unsaved form station when its speed_kmh > 0
+    if (!txUpdatedFromList && meta) {
+      const formSpd = Number(meta.dataset.speedKmh) || 0;
+      if (formSpd > 0) {
+        const curLat = Number(meta.dataset.lat) || 35.65;
+        const curLon = Number(meta.dataset.lon) || 139.75;
+        const curHdg = Number(meta.dataset.headingDeg) || 0;
+        const next = advanceLatLon(curLat, curLon, curHdg, formSpd * (dtSimSec / 3600.0));
+        meta.dataset.lat = next.lat.toFixed(4);
+        meta.dataset.lon = next.lon.toFixed(4);
+        meta.dataset.grid = latLonToGrid4(next.lat, next.lon);
+        const latEl = document.getElementById('mobLatInput');
+        const lonEl = document.getElementById('mobLonInput');
+        if (latEl && document.activeElement !== latEl) latEl.value = next.lat.toFixed(4);
+        if (lonEl && document.activeElement !== lonEl) lonEl.value = next.lon.toFixed(4);
+        anyMoved = true;
+      }
+    }
+
+    syncAutoMoveControls();
+    if (!anyMoved) return;
+
+    renderMobileMarkersFromState();
+    renderMobileStationList();
+    renderMobileCoverageFromMeta();
+
+    // Every 4 ticks, persist moved coordinates and refresh bidirectional advisor if user isn't typing
+    if (state.autoMoveTicks % 4 === 0) {
+      await persistMovedStations();
+      const form = document.getElementById('mobileSimForm');
+      const activeEl = document.activeElement;
+      const isEditing = form && activeEl && form.contains(activeEl) && (activeEl.tagName === 'INPUT' || activeEl.tagName === 'SELECT');
+      if (form && !isEditing && (txUpdatedFromList || rxUpdatedFromList)) {
+        form.requestSubmit();
+      }
+    }
+  }
+
+  window.hfPulseToggleAutoMove = async function () {
+    if (state.autoMoveRunning) {
+      state.autoMoveRunning = false;
+      if (state.autoMoveTimer) {
+        clearInterval(state.autoMoveTimer);
+        state.autoMoveTimer = null;
+      }
+      syncAutoMoveControls();
+      await persistMovedStations();
+      const form = document.getElementById('mobileSimForm');
+      if (form) form.requestSubmit();
+      return;
+    }
+    state.autoMoveRunning = true;
+    syncAutoMoveControls();
+    if (state.autoMoveTimer) clearInterval(state.autoMoveTimer);
+    state.autoMoveTimer = setInterval(stepAutoMove, 1000);
+  };
+
+  window.hfPulseSetAutoMoveScale = function (scale) {
+    const v = Number(scale);
+    if (!Number.isNaN(v) && v > 0) {
+      state.autoMoveScale = v;
+    }
+    syncAutoMoveControls();
+  };
+
   function syncCoverageViewModeButtons() {
     document.querySelectorAll('#covViewModeBar .cov-mode-btn').forEach((btn) => {
       const active = btn.dataset.covMode === state.coverageViewMode;
@@ -1201,11 +1396,11 @@
       const tier1 = z.coverage_tier || classifySNRToTier(z.est_one_hop_snr_db);
 
       if (showTx) {
-        state.activeCoverage = buildCoverageEntry(`TX ${meta.dataset.callsign || 'Station'}`, 'tx', txCov);
+        state.activeCoverage = buildCoverageEntry(`${msg.fwdTxTag} (${meta.dataset.callsign || 'Station'})`, 'tx', txCov);
         drawCoverageRings(txCov, 'tx');
       }
       if (showRx && rxCov) {
-        state.activeRxCoverage = buildCoverageEntry(`RX ${meta.dataset.rxCallsign || 'Partner'}`, 'rx', rxCov);
+        state.activeRxCoverage = buildCoverageEntry(`${msg.revTxTag} (${meta.dataset.rxCallsign || 'Partner'})`, 'rx', rxCov);
         drawCoverageRings(rxCov, 'rx');
       }
       for (let i = 0; i < pinnedStations.length; i++) {
@@ -1242,13 +1437,13 @@
           const rxEmoji = rxSpd <= 0 ? '📡' : '🚗';
           const rxPinTip = `
             <div style="font-size:11px;line-height:1.4;">
-              <strong>${rxEmoji} RX ${meta.dataset.rxCallsign}</strong> (${rxLat.toFixed(2)}, ${rxLon.toFixed(2)})<br/>
+              <strong>${rxEmoji} ${msg.revTxTag}: ${meta.dataset.rxCallsign}</strong> (${rxLat.toFixed(2)}, ${rxLon.toFixed(2)})<br/>
               ${meta.dataset.rxPowerW || '100'}W · ${meta.dataset.rxAntenna || 'dipole'} (${meta.dataset.rxHeightM || '10'}m) · Atten ${meta.dataset.rxAttenDb || '1'} dB
               ${rxCov ? `<br/>Ground: 0–${rxCov.zones.ground_wave_km} km · 1-Hop: ${rxCov.zones.one_hop_outer_km > 0 ? '~' + rxCov.zones.one_hop_outer_km + ' km' : 'Closed'} (${rxCov.zones.est_one_hop_s_meter})` : ''}
             </div>`;
           const rxPin = L.marker([rxLat, rxLon], {
             draggable: !isRxLocked,
-            icon: makePinIcon(`${rxEmoji}${isRxLocked ? '🔒' : ''} RX ${meta.dataset.rxCallsign}`, 'dx-pin')
+            icon: makePinIcon(`${rxEmoji}${isRxLocked ? '🔒' : ''} ${meta.dataset.rxCallsign}`, 'dx-pin')
           })
             .bindTooltip(rxPinTip, { direction: 'top', offset: [0, -10] })
             .addTo(mobileCoverageLayer);
@@ -1296,7 +1491,7 @@
 
       const pinTooltipHTML = `
         <div style="font-size:11px;line-height:1.4;">
-          <strong>${iconEmoji} TX ${meta.dataset.callsign || 'STA'}</strong> (${txCov.grid}) · ${motionText}<br/>
+          <strong>${iconEmoji} ${msg.fwdTxTag}: ${meta.dataset.callsign || 'STA'}</strong> (${txCov.grid}) · ${motionText}<br/>
           ${Number(txCov.freq_khz).toFixed(1)} kHz (${z.band}) · ${Number(txCov.power_w).toFixed(0)}W · ${meta.dataset.mode || 'HFIP12'}<br/>
           Ant: ${txCov.antenna || 'whip'} (${txCov.antenna_height_m}m) · Atten: ${txCov.attenuation_db} dB<br/>
           Ground: 0–${z.ground_wave_km} km · 1-Hop: ${z.one_hop_outer_km > 0 ? '~' + z.one_hop_outer_km + ' km' : 'Closed'} (${z.est_one_hop_s_meter})
@@ -1306,7 +1501,7 @@
 
       const pin = L.marker([txCov.lat, txCov.lon], {
         draggable: !isPinLocked,
-        icon: makePinIcon(`${iconEmoji}${isPinLocked ? '🔒' : ''} TX ${meta.dataset.callsign || 'STA'}`, 'qth-pin')
+        icon: makePinIcon(`${iconEmoji}${isPinLocked ? '🔒' : ''} ${meta.dataset.callsign || 'STA'}`, 'qth-pin')
       })
         .bindTooltip(pinTooltipHTML, { direction: 'top', offset: [0, -10] })
         .addTo(mobileCoverageLayer);
@@ -1470,19 +1665,11 @@
     container.innerHTML = html;
   }
 
-  async function loadMobileStations() {
+  function renderMobileMarkersFromState() {
     mobileLayer.clearLayers();
-    try {
-      const res = await fetch('/v1/mobiles');
-      if (!res.ok) return;
-      const data = await res.json();
-      const mobiles = data.mobiles || [];
-      state.mobiles = mobiles;
-      renderMobileStationList();
-      populateSimStationSelects();
-      populateVoacapStationSelects();
-      if (!isChecked('layerMobiles')) return;
-      for (const m of mobiles) {
+    if (!isChecked('layerMobiles')) return;
+    const mobiles = state.mobiles || [];
+    for (const m of mobiles) {
         const spd = Number(m.speed_kmh) || 0;
         const hdg = Number(m.heading_deg) || 0;
         const isFixed = spd <= 0;
@@ -1631,6 +1818,18 @@
           });
         }
       }
+  }
+
+  async function loadMobileStations() {
+    try {
+      const res = await fetch('/v1/mobiles');
+      if (!res.ok) return;
+      const data = await res.json();
+      state.mobiles = data.mobiles || [];
+      renderMobileStationList();
+      populateSimStationSelects();
+      populateVoacapStationSelects();
+      renderMobileMarkersFromState();
     } catch (_err) {
       // Ignore transient errors
     }
@@ -2065,6 +2264,7 @@
     if (ev.detail && ev.detail.target && ev.detail.target.id === 'dockMobileBody') {
       renderMobileStationList();
       populateSimStationSelects();
+      syncAutoMoveControls();
       renderMobileCoverageFromMeta();
       if (state.pendingFocusFreq) {
         state.pendingFocusFreq = false;

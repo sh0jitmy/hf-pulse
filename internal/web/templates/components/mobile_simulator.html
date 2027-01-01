@@ -38,6 +38,17 @@
         <button type="button" class="badge cov-mode-btn" data-cov-mode="rx" onclick="window.hfPulseSetCoverageViewMode && window.hfPulseSetCoverageViewMode('rx')" style="cursor:pointer;padding:2px 7px;">{{t .Lang "cov_mode_rx"}}</button>
         <button type="button" class="badge cov-mode-btn" data-cov-mode="both" onclick="window.hfPulseSetCoverageViewMode && window.hfPulseSetCoverageViewMode('both')" style="cursor:pointer;padding:2px 7px;">{{t .Lang "cov_mode_both"}}</button>
       </span>
+      <span style="display:flex;gap:4px;align-items:center;flex-wrap:wrap;">
+        <button type="button" id="mobileAutoMoveBtn" class="badge" onclick="window.hfPulseToggleAutoMove && window.hfPulseToggleAutoMove()" style="cursor:pointer;background:#16a34a;color:#022c14;font-weight:700;border:none;padding:3px 8px;">{{t .Lang "mobile_automove_play"}}</button>
+        <select id="mobileAutoMoveScale" onchange="window.hfPulseSetAutoMoveScale && window.hfPulseSetAutoMoveScale(this.value)" aria-label="Auto-Move Speed" style="font-size:11px;padding:2px 4px;">
+          <option value="1">×1 (Real)</option>
+          <option value="10">×10</option>
+          <option value="60" selected>×60 (1s=1m)</option>
+          <option value="300">×300 (1s=5m)</option>
+          <option value="1800">×1800 (1s=30m)</option>
+        </select>
+        <span id="mobileAutoMoveClock" class="muted-note" style="font-size:11px;"></span>
+      </span>
     </div>
     <form class="inline-form" id="mobileSimForm"
           style="display:grid;grid-template-columns:repeat(auto-fit,minmax(105px,1fr));gap:6px;margin-bottom:6px;"
@@ -124,7 +135,7 @@
       {{if .HasRX}}
       <div style="grid-column:1 / -1;background:rgba(192,132,252,0.09);border:1px dashed rgba(192,132,252,0.45);border-radius:6px;padding:6px 8px;display:flex;gap:8px;align-items:flex-end;flex-wrap:wrap;">
         <div style="font-size:11px;min-width:165px;">
-          <strong style="color:#d8b4fe;">📡 RX: {{.RXCallsign}}</strong>
+          <strong style="color:#d8b4fe;">📡 Rev TX: {{.RXCallsign}}</strong>
           <div class="muted-note" style="font-size:10px;">{{t .Lang "mobile_rx_quick_title"}}</div>
         </div>
         <label class="field-label" style="flex-direction:column;align-items:flex-start;width:78px;">
@@ -174,7 +185,7 @@
     <p class="badge bad">{{.ErrorMsg}}</p>
     {{else if .Coverage}}
     <div style="background:rgba(22,163,74,0.12);border:1px solid rgba(22,163,74,0.45);border-radius:8px;padding:7px 10px;margin-bottom:6px;font-size:12px;">
-      <strong style="color:#4ade80;">📡 TX {{t .Lang "mobile_coverage_summary"}} ({{.Callsign}} · {{.Coverage.Grid}} · {{printf "%.1f" .Coverage.FreqKHz}} kHz / {{.Coverage.Zones.Band}})</strong><br/>
+      <strong style="color:#4ade80;">📡 {{t .Lang "mobile_fwd_cov_summary"}} ({{.Callsign}} · {{.Coverage.Grid}} · {{printf "%.1f" .Coverage.FreqKHz}} kHz / {{.Coverage.Zones.Band}})</strong><br/>
       <span>
         {{t .Lang "cov_ground"}}: <strong>0–{{printf "%.0f" .Coverage.Zones.GroundWaveKM}} km</strong> ·
         {{if .Coverage.Zones.NVISActive}}<strong>NVIS (Skip 0 km)</strong>{{else}}{{t .Lang "cov_skip"}}: <strong>{{printf "%.0f" .Coverage.Zones.GroundWaveKM}}–{{printf "%.0f" .Coverage.Zones.SkipZoneOuterKM}} km</strong>{{end}} ·
@@ -184,7 +195,7 @@
       </span>
       {{if .RXCoverage}}
       <div style="margin-top:4px;padding-top:4px;border-top:1px dashed rgba(192,132,252,0.4);">
-        <strong style="color:#d8b4fe;">📡 RX {{t .Lang "mobile_coverage_summary"}} ({{.RXCallsign}} · {{.RXCoverage.Grid}} · {{printf "%.0f" .RXPowerW}}W {{.RXAntenna}})</strong><br/>
+        <strong style="color:#d8b4fe;">📡 {{t .Lang "mobile_rev_cov_summary"}} ({{.RXCallsign}} · {{.RXCoverage.Grid}} · {{printf "%.0f" .RXPowerW}}W {{.RXAntenna}})</strong><br/>
         <span>
           {{t .Lang "cov_ground"}}: <strong>0–{{printf "%.0f" .RXCoverage.Zones.GroundWaveKM}} km</strong> ·
           {{if .RXCoverage.Zones.NVISActive}}<strong>NVIS (Skip 0 km)</strong>{{else}}{{t .Lang "cov_skip"}}: <strong>{{printf "%.0f" .RXCoverage.Zones.GroundWaveKM}}–{{printf "%.0f" .RXCoverage.Zones.SkipZoneOuterKM}} km</strong>{{end}} ·
