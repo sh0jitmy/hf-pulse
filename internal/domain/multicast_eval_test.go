@@ -89,4 +89,12 @@ func TestEvaluateMultiStationLinks_OneToNAndNToOne(t *testing.T) {
 	assert.NotEmpty(t, nToOne.BestCommonBand)
 	// Base HQ (200W Yagi) -> JA1MOB/M should have stronger SNR than reverse (25W Whip -> HQ).
 	assert.Greater(t, oneToN.Peers[0].SNR, nToOne.Peers[0].SNR)
+
+	reach, err := domain.EvaluateStationReachability(hq, peers, sw, "test-v1", now)
+	require.NoError(t, err)
+	assert.Equal(t, "JA1HQ", reach.StationCallsign)
+	assert.Equal(t, 2, reach.Outbound.TotalCount)
+	assert.Equal(t, 2, reach.Inbound.TotalCount)
+	assert.Equal(t, reach.Outbound.CoveredCount+len(reach.Outbound.UncoveredCalls), reach.Outbound.TotalCount)
+	assert.Equal(t, reach.Inbound.CoveredCount+len(reach.Inbound.UncoveredCalls), reach.Inbound.TotalCount)
 }

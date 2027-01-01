@@ -183,6 +183,7 @@ func (s *Server) registerRoutes() {
 	s.mux.HandleFunc("GET /v1/predict/coverage", s.handlePredictCoverage)
 	s.mux.HandleFunc("POST /v1/predict/advisor", s.handlePredictAdvisor)
 	s.mux.HandleFunc("POST /v1/predict/multicast", s.handlePredictMulticast)
+	s.mux.HandleFunc("POST /v1/predict/station-reach", s.handlePredictStationReach)
 	s.mux.HandleFunc("GET /v1/status", s.handleStatus)
 	s.mux.HandleFunc("GET /v1/space-weather", s.handleSpaceWeather)
 	s.mux.HandleFunc("GET /v1/space-weather/history", s.handleSpaceWeatherHistory)
@@ -514,6 +515,44 @@ func (s *Server) handlePredictMulticast(w http.ResponseWriter, r *http.Request) 
 		"generated_at": meta.GeneratedAt,
 		"source_ages":  meta.SourceAges,
 		"multicast":    res,
+	})
+}
+
+func (s *Server) handlePredictStationReach(w http.ResponseWriter, r *http.Request) {
+	r.Body = http.MaxBytesReader(w, r.Body, 1<<20)
+	var req struct {
+		Station domain.MobileStation   `json:"station"`
+		Peers   []domain.MobileStation `json:"peers"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid station-reach payload"})
+		return
+	}
+	peers := req.Peers
+	if len(peers) == 0 {
+		anchorCallUp := strings.ToUpper(strings.TrimSpace(req.Station.Callsign))
+		s.mobilesMu.RLock()
+		for _, m := range s.mobiles {
+			if anchorCallUp != "" && strings.ToUpper(strings.TrimSpace(m.Callsign)) == anchorCallUp {
+				continue
+			}
+			peers = append(peers, m)
+		}
+		s.mobilesMu.RUnlock()
+		sort.Slice(peers, func(i, j int) bool {
+			return peers[i].Callsign < peers[j].Callsign
+		})
+	}
+	res, meta, err := s.deps.Predict.StationReachability(r.Context(), req.Station, peers)
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"degraded":     meta.Degraded,
+		"generated_at": meta.GeneratedAt,
+		"source_ages":  meta.SourceAges,
+		"reachability": res,
 	})
 }
 

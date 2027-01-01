@@ -52,6 +52,7 @@ type MultiLinkPeerResult struct {
 	FieldStrengthDBuV  float64 `json:"field_strength_dbuvm"`
 	SMeter             string  `json:"s_meter"`
 	EstThroughputKbps  float64 `json:"est_throughput_kbps,omitempty"`
+	InFootprint        bool    `json:"in_footprint"`
 	Reachable          bool    `json:"reachable"`
 	BestBand           string  `json:"best_band"`
 	BestFreqMHz        float64 `json:"best_freq_mhz"`
@@ -84,8 +85,12 @@ type MultiStationEvalResult struct {
 	CurrentFreqKHz       float64                 `json:"current_freq_khz"`
 	BandwidthHz          float64                 `json:"bandwidth_hz"`
 	ReachableCount       int                     `json:"reachable_count"`
+	CoveredCount         int                     `json:"covered_count"`
 	TotalCount           int                     `json:"total_count"`
 	ReachRatePct         int                     `json:"reach_rate_pct"`
+	AllCovered           bool                    `json:"all_covered"`
+	CoveredCalls         []string                `json:"covered_calls"`
+	UncoveredCalls       []string                `json:"uncovered_calls"`
 	MinSNR               float64                 `json:"min_snr"`
 	MinThroughputKbps    float64                 `json:"min_throughput_kbps,omitempty"`
 	BestCommonBand       string                  `json:"best_common_band"`
@@ -94,6 +99,18 @@ type MultiStationEvalResult struct {
 	BestCommonMinSNR     float64                 `json:"best_common_min_snr"`
 	Peers                []MultiLinkPeerResult   `json:"peers"`
 	BandSummaries        []MultiBandReachSummary `json:"band_summaries"`
+}
+
+// StationReachabilityResult answers both key 1-station questions in a single API call:
+//   - Outbound (1 TX -> N RX): Are all target receivers inside this station's coverage footprint?
+//   - Inbound  (N TX -> 1 RX): Is this station inside all transmitting stations' footprints?
+type StationReachabilityResult struct {
+	StationCallsign string                 `json:"station_callsign"`
+	StationGrid     string                 `json:"station_grid"`
+	CurrentBand     string                 `json:"current_band"`
+	CurrentFreqKHz  float64                `json:"current_freq_khz"`
+	Outbound        MultiStationEvalResult `json:"outbound"`
+	Inbound         MultiStationEvalResult `json:"inbound"`
 }
 
 // NormalizeMultiLinkMode normalizes a multi-station topology mode.
@@ -283,9 +300,16 @@ func EvaluateMultiStationLinks(
 			Time:           now,
 		}, sw, modelVersion, now)
 		tZone := classifyTargetZone(res.DistanceKM, cov.Zones)
+		inFootprint := tZone == "ground" || tZone == "1hop" || tZone == "2hop"
 		reachable := curPred.ReliabilityPct >= multicastMinRelPct || curPred.SNR >= multicastMinSNRDB
 		if reachable {
 			out.ReachableCount++
+		}
+		if inFootprint && reachable {
+			out.CoveredCount++
+			out.CoveredCalls = append(out.CoveredCalls, peer.Callsign)
+		} else {
+			out.UncoveredCalls = append(out.UncoveredCalls, peer.Callsign)
 		}
 		if curPred.SNR < curMinSNR {
 			curMinSNR = curPred.SNR
@@ -312,6 +336,7 @@ func EvaluateMultiStationLinks(
 			FieldStrengthDBuV:  curPred.FieldStrengthDBuVm,
 			SMeter:             curPred.SMeter,
 			EstThroughputKbps:  curPred.EstThroughputKbps,
+			InFootprint:        inFootprint,
 			Reachable:          reachable,
 			BestBand:           bestBand.Band,
 			BestFreqMHz:        bestBand.FreqMHz,
@@ -323,6 +348,7 @@ func EvaluateMultiStationLinks(
 	out.TotalCount = len(out.Peers)
 	if out.TotalCount > 0 {
 		out.ReachRatePct = int(math.Round(float64(out.ReachableCount) * 100.0 / float64(out.TotalCount)))
+		out.AllCovered = out.CoveredCount == out.TotalCount
 		out.MinSNR = math.Round(curMinSNR*10) / 10
 		if curMinKbps < 1e8 {
 			out.MinThroughputKbps = math.Round(curMinKbps*10) / 10
@@ -371,4 +397,31 @@ func EvaluateMultiStationLinks(
 	}
 
 	return out, nil
+}
+
+// EvaluateStationReachability computes both Outbound (1->N footprint inclusion)
+// and Inbound (N->1 local reception inclusion) for a single anchor station.
+func EvaluateStationReachability(
+	station MobileStation,
+	peers []MobileStation,
+	sw SpaceWeather,
+	modelVersion string,
+	now time.Time,
+) (StationReachabilityResult, error) {
+	outbound, err := EvaluateMultiStationLinks(MultiLinkModeOneToN, station, peers, sw, modelVersion, now)
+	if err != nil {
+		return StationReachabilityResult{}, fmt.Errorf("outbound reachability: %w", err)
+	}
+	inbound, err := EvaluateMultiStationLinks(MultiLinkModeNToOne, station, peers, sw, modelVersion, now)
+	if err != nil {
+		return StationReachabilityResult{}, fmt.Errorf("inbound reachability: %w", err)
+	}
+	return StationReachabilityResult{
+		StationCallsign: outbound.AnchorCallsign,
+		StationGrid:     outbound.AnchorGrid,
+		CurrentBand:     outbound.CurrentBand,
+		CurrentFreqKHz:  outbound.CurrentFreqKHz,
+		Outbound:        outbound,
+		Inbound:         inbound,
+	}, nil
 }
