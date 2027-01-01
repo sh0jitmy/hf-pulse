@@ -105,6 +105,7 @@
     <div class="dock-tabs">
       <button type="button" class="dock-tab active" data-tab="mobile">{{t .Lang "tab_mobile"}}</button>
       <button type="button" class="dock-tab" data-tab="reach">{{t .Lang "tab_reach"}}</button>
+      <button type="button" class="dock-tab" data-tab="inbound">{{t .Lang "tab_inbound"}}</button>
       <button type="button" class="dock-tab" data-tab="voacap">{{t .Lang "tab_voacap"}}</button>
       <button type="button" class="dock-tab" data-tab="websdr">{{t .Lang "tab_websdr"}}</button>
       <button type="button" class="dock-tab" data-tab="solar">{{t .Lang "tab_solar"}}</button>
@@ -126,11 +127,11 @@
         <div class="voacap-meta" style="margin-bottom:8px;flex-wrap:wrap;gap:8px;align-items:center;">
           <label class="field-label" style="gap:4px;">
             <strong>{{t .Lang "reach_anchor_label"}}:</strong>
-            <select id="reachAnchorSel" onchange="window.hfPulseRefreshReachTab && window.hfPulseRefreshReachTab()"></select>
+            <select id="reachAnchorSel" onchange="window.hfPulseOnReachAnchorChange && window.hfPulseOnReachAnchorChange()"></select>
           </label>
           <label class="field-label" style="gap:4px;">
             <span>kHz:</span>
-            <input id="reachFreqInput" type="number" step="any" min="1500" max="30000" value="7074.0" style="width:78px;" onchange="window.hfPulseRefreshReachTab && window.hfPulseRefreshReachTab()" />
+            <input id="reachFreqInput" type="number" step="any" min="1500" max="30000" value="7074.0" style="width:76px;" onchange="window.hfPulseRefreshReachTab && window.hfPulseRefreshReachTab()" />
           </label>
           <span style="display:flex;gap:3px;flex-wrap:wrap;">
             <button type="button" class="badge" style="cursor:pointer;" onclick="window.hfPulseSetReachFreq && window.hfPulseSetReachFreq(3600)">80m</button>
@@ -141,7 +142,66 @@
             <button type="button" class="badge" style="cursor:pointer;" onclick="window.hfPulseSetReachFreq && window.hfPulseSetReachFreq(21200)">15m</button>
             <button type="button" class="badge" style="cursor:pointer;" onclick="window.hfPulseSetReachFreq && window.hfPulseSetReachFreq(28400)">10m</button>
           </span>
-          <select id="reachModeSel" onchange="window.hfPulseRefreshReachTab && window.hfPulseRefreshReachTab()">
+          <label class="field-label" style="gap:4px;">
+            <span>{{t .Lang "mobile_bw_mode"}}:</span>
+            <select id="reachModeSel" onchange="window.hfPulseRefreshReachTab && window.hfPulseRefreshReachTab()">
+              <option value="HFIP6">HF-IP 6 kHz</option>
+              <option value="HFIP12" selected>HF-IP 12 kHz</option>
+              <option value="HFIP24">HF-IP 24 kHz</option>
+              <option value="HFIP48">HF-IP 48 kHz</option>
+              <option value="SSB">SSB (2.4 kHz)</option>
+              <option value="CW">CW (500 Hz)</option>
+              <option value="FT8">FT8 (2.5 kHz)</option>
+            </select>
+          </label>
+          <label class="field-label" style="gap:4px;">
+            <span>{{t .Lang "mobile_antenna"}}:</span>
+            <select id="reachAntennaSel" onchange="window.hfPulseRefreshReachTab && window.hfPulseRefreshReachTab()">
+              <option value="whip">Whip (Mobile)</option>
+              <option value="vertical">Vertical</option>
+              <option value="dipole">Dipole</option>
+              <option value="inverted_v">Inverted-V</option>
+              <option value="efhw">EFHW</option>
+              <option value="loop">Mag Loop</option>
+              <option value="yagi" selected>Yagi</option>
+            </select>
+          </label>
+          <label class="field-label" style="gap:4px;">
+            <span>W:</span>
+            <input id="reachPowerInput" type="number" step="any" min="1" max="1500" value="100" style="width:62px;" onchange="window.hfPulseRefreshReachTab && window.hfPulseRefreshReachTab()" />
+          </label>
+          <label style="display:inline-flex;align-items:center;gap:4px;font-size:12px;cursor:pointer;">
+            <input type="checkbox" id="reachOnlyInFootprint" onchange="window.hfPulseRefreshReachTab && window.hfPulseRefreshReachTab()" />
+            <span>{{t .Lang "reach_only_in"}}</span>
+          </label>
+        </div>
+        <div id="reachTabContent">
+          <p class="muted-note">{{t .Lang "reach_loading"}}</p>
+        </div>
+      </div>
+    </div>
+
+    <div class="dock-panel" id="dockInbound">
+      <div id="dockInboundBody">
+        <div class="voacap-meta" style="margin-bottom:8px;flex-wrap:wrap;gap:8px;align-items:center;">
+          <label class="field-label" style="gap:4px;">
+            <strong>{{t .Lang "inbound_anchor_label"}}:</strong>
+            <select id="inboundAnchorSel" onchange="window.hfPulseRefreshInboundTab && window.hfPulseRefreshInboundTab()"></select>
+          </label>
+          <label class="field-label" style="gap:4px;">
+            <span>kHz:</span>
+            <input id="inboundFreqInput" type="number" step="any" min="1500" max="30000" value="7074.0" style="width:76px;" onchange="window.hfPulseRefreshInboundTab && window.hfPulseRefreshInboundTab()" />
+          </label>
+          <span style="display:flex;gap:3px;flex-wrap:wrap;">
+            <button type="button" class="badge" style="cursor:pointer;" onclick="window.hfPulseSetInboundFreq && window.hfPulseSetInboundFreq(3600)">80m</button>
+            <button type="button" class="badge" style="cursor:pointer;" onclick="window.hfPulseSetInboundFreq && window.hfPulseSetInboundFreq(7074)">40m</button>
+            <button type="button" class="badge" style="cursor:pointer;" onclick="window.hfPulseSetInboundFreq && window.hfPulseSetInboundFreq(10136)">30m</button>
+            <button type="button" class="badge" style="cursor:pointer;" onclick="window.hfPulseSetInboundFreq && window.hfPulseSetInboundFreq(14100)">20m</button>
+            <button type="button" class="badge" style="cursor:pointer;" onclick="window.hfPulseSetInboundFreq && window.hfPulseSetInboundFreq(18100)">17m</button>
+            <button type="button" class="badge" style="cursor:pointer;" onclick="window.hfPulseSetInboundFreq && window.hfPulseSetInboundFreq(21200)">15m</button>
+            <button type="button" class="badge" style="cursor:pointer;" onclick="window.hfPulseSetInboundFreq && window.hfPulseSetInboundFreq(28400)">10m</button>
+          </span>
+          <select id="inboundModeSel" onchange="window.hfPulseRefreshInboundTab && window.hfPulseRefreshInboundTab()">
             <option value="HFIP6">HF-IP 6 kHz</option>
             <option value="HFIP12" selected>HF-IP 12 kHz</option>
             <option value="HFIP24">HF-IP 24 kHz</option>
@@ -151,12 +211,12 @@
             <option value="FT8">FT8 (2.5 kHz)</option>
           </select>
           <label style="display:inline-flex;align-items:center;gap:4px;font-size:12px;cursor:pointer;">
-            <input type="checkbox" id="reachOnlyInFootprint" onchange="window.hfPulseRefreshReachTab && window.hfPulseRefreshReachTab()" />
+            <input type="checkbox" id="inboundOnlyInFootprint" onchange="window.hfPulseRefreshInboundTab && window.hfPulseRefreshInboundTab()" />
             <span>{{t .Lang "reach_only_in"}}</span>
           </label>
         </div>
-        <div id="reachTabContent">
-          <p class="muted-note">{{t .Lang "reach_loading"}}</p>
+        <div id="inboundTabContent">
+          <p class="muted-note">{{t .Lang "inbound_loading"}}</p>
         </div>
       </div>
     </div>

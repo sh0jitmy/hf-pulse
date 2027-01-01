@@ -185,7 +185,7 @@ func TestHTMXRadarPagesAndPartials(t *testing.T) {
 		{
 			name:     "Japanese SSR Dashboard (?lang=ja)",
 			path:     "/?lang=ja",
-			contains: []string{`<html lang="ja">`, "HF 短波伝播予測", "表示レイヤー", "HF 放送局・ビーコン", "覆域包含 &amp; マルチ局 (1:N / N:1)", "24時間 伝播チャート", "太陽黒点(SSN)履歴"},
+			contains: []string{`<html lang="ja">`, "HF 短波伝播予測", "表示レイヤー", "HF 放送局・ビーコン", "覆域包含・同報チェック", "複数局からの受信", "24時間 伝播チャート", "太陽黒点(SSN)履歴"},
 		},
 		{
 			name:     "Japanese Solar History Partial (?lang=ja)",
