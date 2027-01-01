@@ -97,4 +97,18 @@ func TestEvaluateMultiStationLinks_OneToNAndNToOne(t *testing.T) {
 	assert.Equal(t, 2, reach.Inbound.TotalCount)
 	assert.Equal(t, reach.Outbound.CoveredCount+len(reach.Outbound.UncoveredCalls), reach.Outbound.TotalCount)
 	assert.Equal(t, reach.Inbound.CoveredCount+len(reach.Inbound.UncoveredCalls), reach.Inbound.TotalCount)
+
+	// Ground-wave consistency: near station (~46 km) inside ground-wave footprint must be covered
+	// even on a high band (20m at night) where skywave MUF is below frequency.
+	nightUTC := time.Date(2026, 1, 1, 14, 0, 0, 0, time.UTC) // 23:00 JST
+	hqNight20m := hq
+	hqNight20m.FreqKHz = 14100
+	nightReach, err := domain.EvaluateStationReachability(hqNight20m, peers[:1], sw, "test-v1", nightUTC)
+	require.NoError(t, err)
+	require.Len(t, nightReach.Outbound.Peers, 1)
+	assert.Equal(t, "ground", nightReach.Outbound.Peers[0].TargetZone)
+	assert.True(t, nightReach.Outbound.Peers[0].InFootprint)
+	assert.True(t, nightReach.Outbound.Peers[0].Reachable)
+	assert.True(t, nightReach.Outbound.AllCovered)
+	assert.Greater(t, nightReach.Outbound.Peers[0].SNR, 0.0)
 }
