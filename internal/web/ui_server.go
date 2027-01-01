@@ -451,6 +451,8 @@ func (s *UIServer) handleVOACAPMatrix(w http.ResponseWriter, r *http.Request) {
 	if tz != "jst" {
 		tz = "utc"
 	}
+	txLabel := strings.TrimSpace(q.Get("tx_label"))
+	rxLabel := strings.TrimSpace(q.Get("rx_label"))
 
 	hours := make([]int, hoursPerDay)
 	for i := 0; i < hoursPerDay; i++ {
@@ -462,6 +464,8 @@ func (s *UIServer) handleVOACAPMatrix(w http.ResponseWriter, r *http.Request) {
 		"Mode":           mode,
 		"TZ":             tz,
 		"TZSuffix":       "Z",
+		"TXLabel":        txLabel,
+		"RXLabel":        rxLabel,
 		"PowerW":         powerW,
 		"Antenna":        antenna,
 		"AntennaHeightM": heightM,

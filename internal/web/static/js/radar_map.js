@@ -375,7 +375,7 @@
     });
   }
 
-  function triggerVOACAPRefresh() {
+  async function triggerVOACAPRefresh() {
     const tx = document.getElementById('txGridInput');
     const rx = document.getElementById('rxGridInput');
     const pw = document.getElementById('powerInput');
@@ -385,24 +385,79 @@
     const modeSel = document.querySelector('#dockVoacapBody select[name="mode"]');
     if (tx) tx.value = state.txGrid;
     if (rx) rx.value = state.rxGrid;
-    if (window.htmx) {
-      const qs = new URLSearchParams({
-        tx_grid: state.txGrid,
-        rx_grid: state.rxGrid,
-        power_w: pw ? pw.value : '100',
-        antenna: ant ? ant.value : 'yagi',
-        tz: tzSel ? tzSel.value : 'utc',
-        metric: metricSel ? metricSel.value : 'rel',
-        mode: modeSel ? modeSel.value : 'SSB'
-      });
-      if (state.txHeightM > 0) qs.set('antenna_height_m', String(state.txHeightM));
-      if (state.txAttenDB > 0) qs.set('attenuation_db', String(state.txAttenDB));
-      window.htmx.ajax('GET', `/ui/components/voacap-matrix?${qs.toString()}`, {
-        target: '#dockVoacapBody',
-        swap: 'innerHTML'
-      });
+    const qs = new URLSearchParams({
+      tx_grid: state.txGrid,
+      rx_grid: state.rxGrid,
+      power_w: pw ? pw.value : '100',
+      antenna: ant ? ant.value : 'yagi',
+      tz: tzSel ? tzSel.value : 'utc',
+      metric: metricSel ? metricSel.value : 'rel',
+      mode: modeSel ? modeSel.value : 'SSB'
+    });
+    if (state.txCallsign) qs.set('tx_label', state.txCallsign);
+    if (state.rxCallsign) qs.set('rx_label', state.rxCallsign);
+    if (state.txHeightM > 0) qs.set('antenna_height_m', String(state.txHeightM));
+    if (state.txAttenDB > 0) qs.set('attenuation_db', String(state.txAttenDB));
+
+    const body = document.getElementById('dockVoacapBody');
+    if (!body) return;
+    try {
+      const res = await fetch(`/ui/components/voacap-matrix?${qs.toString()}`);
+      if (!res.ok) return;
+      body.innerHTML = await res.text();
+      if (window.htmx) window.htmx.process(body);
+      populateVoacapStationSelects();
+      updateQTHTooltip();
+    } catch (_err) {
+      // Ignore transient errors
     }
   }
+
+  function populateVoacapStationSelects() {
+    const txSel = document.getElementById('voacapTxStationSel');
+    const rxSel = document.getElementById('voacapRxStationSel');
+    const mobiles = state.mobiles || [];
+    if (txSel) {
+      let opts = `<option value="">TX: ${state.txCallsign || state.txGrid}</option>`;
+      for (const m of mobiles) {
+        const selected = state.txCallsign && state.txCallsign === m.callsign ? ' selected' : '';
+        opts += `<option value="${m.id}"${selected}>TX: ${m.callsign} (${m.grid})</option>`;
+      }
+      txSel.innerHTML = opts;
+    }
+    if (rxSel) {
+      let opts = `<option value="">RX: ${state.rxCallsign || state.rxGrid}</option>`;
+      for (const m of mobiles) {
+        const selected = state.rxCallsign && state.rxCallsign === m.callsign ? ' selected' : '';
+        opts += `<option value="${m.id}"${selected}>RX: ${m.callsign} (${m.grid})</option>`;
+      }
+      rxSel.innerHTML = opts;
+    }
+  }
+
+  window.hfPulseSelect24hEndpoint = function (role, id) {
+    if (!id) return;
+    const m = (state.mobiles || []).find((x) => x.id === id);
+    if (!m) return;
+    // Always set (do not toggle off) when chosen from dropdown
+    if (role === 'qth') {
+      state.txCallsign = '';
+    } else {
+      state.rxCallsign = '';
+    }
+    window.hfPulseAssignStationTo24h(
+      role,
+      m.callsign,
+      m.grid,
+      Number(m.power_w) || 50,
+      m.antenna || 'whip',
+      Number(m.antenna_height_m) || 2.5,
+      Number(m.attenuation_db) || 0,
+      m.mode || 'HFIP12',
+      Number(m.lat),
+      Number(m.lon)
+    );
+  };
 
   // Concentric HF Propagation Zones (Ground wave -> Skip/Dead zone -> 1-hop -> 2-hop Skywave)
   async function refreshConcentricZones() {
@@ -1044,6 +1099,7 @@
       const mobiles = data.mobiles || [];
       state.mobiles = mobiles;
       renderMobileStationList();
+      populateVoacapStationSelects();
       if (!isChecked('layerMobiles')) return;
       for (const m of mobiles) {
         const spd = Number(m.speed_kmh) || 0;
@@ -1620,6 +1676,7 @@
       if (drawer) drawer.classList.add('open');
     }
     if (ev.detail && ev.detail.target && ev.detail.target.id === 'dockVoacapBody') {
+      populateVoacapStationSelects();
       updateQTHTooltip();
     }
     if (ev.detail && ev.detail.target && ev.detail.target.id === 'dockMobileBody') {

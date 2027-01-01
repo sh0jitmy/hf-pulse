@@ -2,17 +2,28 @@
 <p class="badge bad">{{.ErrorMsg}}</p>
 {{else if .Matrix}}
 <div class="voacap-meta">
-  <span><strong>{{.Matrix.TXGrid}} ↔ {{.Matrix.RXGrid}}</strong> · {{printf "%.0f" .Matrix.DistanceKM}} km · Az {{printf "%.0f" .Matrix.BearingDeg}}° · SFI <strong>{{printf "%.0f" .Matrix.SpaceWeather.SFI}}</strong> · Kp <strong>{{printf "%.1f" .Matrix.SpaceWeather.KIndex}}</strong>{{if .Matrix.OptimalNow}} · <span class="badge good">★ {{t .Lang "optimal_now"}}: {{.Matrix.OptimalNow.Band}} ({{.Matrix.OptimalNow.ReliabilityPct}}%)</span>{{end}}{{if .Matrix.BestBand24h}} · <span class="badge">{{t .Lang "best_24h"}}: {{.Matrix.BestBand24h}} @ {{printf "%02d" .Matrix.BestHour24h}}{{.TZSuffix}}</span>{{end}}</span>
+  <span>
+    <strong>{{if .TXLabel}}{{.TXLabel}} ({{.Matrix.TXGrid}}){{else}}{{.Matrix.TXGrid}}{{end}} ↔ {{if .RXLabel}}{{.RXLabel}} ({{.Matrix.RXGrid}}){{else}}{{.Matrix.RXGrid}}{{end}}</strong>
+    · {{printf "%.0f" .Matrix.DistanceKM}} km · Az {{printf "%.0f" .Matrix.BearingDeg}}°
+    · {{printf "%.0f" .PowerW}}W {{.Antenna}}{{if gt .AntennaHeightM 0.0}} ({{printf "%.1f" .AntennaHeightM}}m){{end}}{{if gt .AttenuationDB 0.0}} -{{printf "%.1f" .AttenuationDB}}dB{{end}}
+    · SFI <strong>{{printf "%.0f" .Matrix.SpaceWeather.SFI}}</strong> · Kp <strong>{{printf "%.1f" .Matrix.SpaceWeather.KIndex}}</strong>
+    {{if .Matrix.OptimalNow}} · <span class="badge good">★ {{t .Lang "optimal_now"}}: {{.Matrix.OptimalNow.Band}} ({{.Matrix.OptimalNow.ReliabilityPct}}%)</span>{{end}}
+    {{if .Matrix.BestBand24h}} · <span class="badge">{{t .Lang "best_24h"}}: {{.Matrix.BestBand24h}} @ {{printf "%02d" .Matrix.BestHour24h}}{{.TZSuffix}}</span>{{end}}
+  </span>
   <form class="inline-form"
         hx-get="/ui/components/voacap-matrix"
         hx-target="#dockVoacapBody"
         hx-swap="innerHTML">
     <input type="hidden" name="tx_grid" value="{{.Matrix.TXGrid}}" />
     <input type="hidden" name="rx_grid" value="{{.Matrix.RXGrid}}" />
+    {{if .TXLabel}}<input type="hidden" name="tx_label" value="{{.TXLabel}}" />{{end}}
+    {{if .RXLabel}}<input type="hidden" name="rx_label" value="{{.RXLabel}}" />{{end}}
     <input type="hidden" name="power_w" value="{{printf "%.0f" .PowerW}}" />
     <input type="hidden" name="antenna" value="{{.Antenna}}" />
     {{if gt .AntennaHeightM 0.0}}<input type="hidden" name="antenna_height_m" value="{{printf "%.1f" .AntennaHeightM}}" />{{end}}
     {{if gt .AttenuationDB 0.0}}<input type="hidden" name="attenuation_db" value="{{printf "%.1f" .AttenuationDB}}" />{{end}}
+    <select id="voacapTxStationSel" onchange="window.hfPulseSelect24hEndpoint && window.hfPulseSelect24hEndpoint('qth', this.value)" aria-label="TX Station" title="TX Station"></select>
+    <select id="voacapRxStationSel" onchange="window.hfPulseSelect24hEndpoint && window.hfPulseSelect24hEndpoint('dx', this.value)" aria-label="RX Station" title="RX Station"></select>
     <select name="tz" onchange="this.form.requestSubmit()" aria-label="Time Zone">
       <option value="utc"{{if ne .TZ "jst"}} selected{{end}}>UTC (00Z–23Z)</option>
       <option value="jst"{{if eq .TZ "jst"}} selected{{end}}>JST (00J–23J)</option>
