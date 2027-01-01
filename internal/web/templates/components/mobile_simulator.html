@@ -206,8 +206,6 @@
       {{end}}
     </div>
 
-    <div id="stationReachCard" style="margin-bottom:6px;"></div>
-
     {{if .Advisor}}
     <div style="background:rgba(56,189,248,0.10);border:1px solid rgba(56,189,248,0.4);border-radius:8px;padding:8px 10px;margin-bottom:6px;font-size:12px;">
       <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:6px;margin-bottom:4px;">
@@ -270,7 +268,10 @@
   </div>
 
   <div>
-    <div class="section-title" style="margin-top:0;">{{t .Lang "mobile_list_title"}}</div>
+    <div class="section-title" style="margin-top:0;display:flex;justify-content:space-between;align-items:center;gap:6px;flex-wrap:wrap;">
+      <span>{{t .Lang "mobile_list_title"}}</span>
+      <span id="pinnedOverlayStatus" class="muted-note" style="font-size:11px;font-weight:400;"></span>
+    </div>
     <div id="mobileStationList" style="margin-bottom:10px;">
       <p class="muted-note">Loading stations...</p>
     </div>

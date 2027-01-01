@@ -45,6 +45,10 @@
       multiDetailsLbl: 'Show per-station reachability details',
       multiOkBadge: 'IN',
       multiWeakBadge: 'OUT',
+      overlayCountLbl: 'Overlays',
+      overlayClearAll: 'Clear All',
+      overlayMaxAlert: 'Up to 8 stations can be overlaid simultaneously.',
+      noMatchingPeers: 'No stations match the filter.',
       deleteBtn: 'Del',
       noMobiles: 'No mobile stations saved yet. Right-click the map to place one.',
       ctxPlaceMobile: '📡 Place Station Here (Coverage)',
@@ -107,6 +111,10 @@
       multiDetailsLbl: '各局ごとの到達品質・覆域判定の詳細を見る',
       multiOkBadge: '覆域内',
       multiWeakBadge: '圏外',
+      overlayCountLbl: '重ね表示',
+      overlayClearAll: '全解除',
+      overlayMaxAlert: '覆域の重ね表示は最大 8 局までです。',
+      noMatchingPeers: '条件に一致する通信局がありません。',
       deleteBtn: '削除',
       noMobiles: '登録された移動局がありません。地図上で右クリックして配置してください。',
       ctxPlaceMobile: '📡 ここへ局を配置（覆域表示）',
@@ -202,6 +210,9 @@
     if (hud) hud.style.display = 'none';
   }
 
+  const MAX_PINNED_COVERAGES = 8;
+  const PINNED_PALETTE = ['#38bdf8', '#f472b6', '#facc15', '#a78bfa', '#fb923c', '#2dd4bf', '#f87171', '#a3e635'];
+
   const state = {
     window: '15m',
     band: '',
@@ -227,11 +238,13 @@
     density: [],
     nodes: [],
     mobiles: [],
+    refStations: [],
     activeCoverage: null,
     activeRxCoverage: null,
     coverageViewMode: 'both',
-    reachMapOverlay: '', // '' | 'outbound' | 'inbound'
+    reachMapOverlay: 'outbound', // '' | 'outbound' | 'inbound'
     pinnedCoverageIds: new Set(),
+    pinnedRefCalls: new Set(),
     pinnedCoverages: [],
     autoMoveRunning: false,
     autoMoveScale: 60,
@@ -769,6 +782,7 @@
       if (!res.ok) return;
       const data = await res.json();
       const stations = data.stations || [];
+      state.refStations = stations;
 
       for (const st of stations) {
         const isBroadcast = st.category === 'hf_broadcast';
@@ -785,6 +799,8 @@
         const extraMeta = isBroadcast
           ? `<span style="color:#94a3b8;">${st.site ? st.site + ' · ' : ''}UTC ${st.schedule_utc || '0000-2400'}${st.target_area ? ' · ' + st.target_area : ''}</span><br/>`
           : '';
+        const safeRefCall = String(st.callsign || '').replace(/'/g, '');
+        const isRefPinned = state.pinnedRefCalls.has(st.callsign);
 
         const popupHTML = `
           <div style="font-size:12px;line-height:1.45;min-width:210px;">
@@ -793,6 +809,7 @@
             ${extraMeta}
             <span style="color:#64748b;">${msg.freqMHz}: ${freqsMHz}</span><br/>
             <div style="margin-top:6px;display:flex;gap:6px;flex-wrap:wrap;">
+              <button type="button" onclick="window.hfPulseToggleRefPinCoverage('${safeRefCall}')" style="background:${isRefPinned ? '#c084fc' : '#475569'};color:${isRefPinned ? '#04101d' : '#f8fafc'};border:none;border-radius:4px;padding:3px 7px;font-weight:700;cursor:pointer;">${isRefPinned ? msg.pinCovOn : msg.pinCovOff}</button>
               ${isBroadcast ? `<button type="button" onclick="window.hfPulseSetTX('${st.grid}', ${Math.min(1500, st.power_w)})" style="background:#f472b6;color:#04101d;border:none;border-radius:4px;padding:3px 7px;font-weight:700;cursor:pointer;">${msg.setTX}</button>` : ''}
               <button type="button" onclick="window.hfPulseSetDX('${st.grid}')" style="background:#0ea5e9;color:#04101d;border:none;border-radius:4px;padding:3px 7px;font-weight:700;cursor:pointer;">${msg.setDX}</button>
               ${st.websdr_url ? `<a href="${st.websdr_url}" target="_blank" rel="noopener noreferrer" style="padding:3px 4px;">${msg.websdr}</a>` : ''}
@@ -1233,31 +1250,137 @@
     });
   }
 
-  window.hfPulseToggleReachOverlay = function (dir) {
-    state.reachMapOverlay = state.reachMapOverlay === dir ? '' : dir;
+  function totalPinnedCount() {
+    return state.pinnedCoverageIds.size + state.pinnedRefCalls.size;
+  }
+
+  function renderPinnedOverlayStatus() {
+    const el = document.getElementById('pinnedOverlayStatus');
+    if (!el) return;
+    const cnt = totalPinnedCount();
+    const clearBtn = cnt > 0
+      ? ` <button type="button" onclick="window.hfPulseClearPinnedCoverages && window.hfPulseClearPinnedCoverages()" style="cursor:pointer;background:rgba(244,63,94,0.2);color:#fda4af;border:1px solid rgba(244,63,94,0.4);border-radius:4px;padding:1px 5px;font-size:10px;">${msg.overlayClearAll}</button>`
+      : '';
+    el.innerHTML = `${msg.overlayCountLbl}: <strong>${cnt} / ${MAX_PINNED_COVERAGES}</strong>${clearBtn}`;
+  }
+
+  function collectPinnedOverlaySpecs(defaultFreqKHz, defaultMode) {
+    const specs = [];
+    for (const m of (state.mobiles || [])) {
+      if (!state.pinnedCoverageIds.has(m.id)) continue;
+      specs.push({
+        key: m.id,
+        callsign: m.callsign || 'STA',
+        lat: Number(m.lat),
+        lon: Number(m.lon),
+        freq_khz: Number(m.freq_khz) || defaultFreqKHz || 7074,
+        power_w: Number(m.power_w) || 50,
+        antenna: m.antenna || (Number(m.speed_kmh) <= 0 ? 'dipole' : 'whip'),
+        antenna_height_m: Number(m.antenna_height_m) || (Number(m.speed_kmh) <= 0 ? 10.0 : 2.5),
+        attenuation_db: Number(m.attenuation_db) || 0,
+        mode: m.mode || defaultMode || 'HFIP12'
+      });
+      if (specs.length >= MAX_PINNED_COVERAGES) return specs;
+    }
+    for (const st of (state.refStations || [])) {
+      if (!state.pinnedRefCalls.has(st.callsign)) continue;
+      const fKHz = (st.freqs_khz && st.freqs_khz.length > 0) ? Number(st.freqs_khz[0]) : (defaultFreqKHz || 7074);
+      specs.push({
+        key: 'ref:' + st.callsign,
+        callsign: st.callsign,
+        lat: Number(st.lat),
+        lon: Number(st.lon),
+        freq_khz: fKHz,
+        power_w: Math.min(1500, Number(st.power_w) || 100),
+        antenna: 'yagi',
+        antenna_height_m: 20.0,
+        attenuation_db: 0.5,
+        mode: st.mode || 'AM'
+      });
+      if (specs.length >= MAX_PINNED_COVERAGES) return specs;
+    }
+    return specs;
+  }
+
+  window.hfPulseClearPinnedCoverages = function () {
+    state.pinnedCoverageIds.clear();
+    state.pinnedRefCalls.clear();
+    renderPinnedOverlayStatus();
+    renderMobileStationList();
+    loadReferenceStations();
     renderMobileCoverageFromMeta();
   };
 
-  async function renderStationReachCard(meta, fetchCov) {
-    const card = document.getElementById('stationReachCard');
-    const anchor = {
-      callsign: meta.dataset.callsign || 'ANCHOR',
-      grid: meta.dataset.grid || '',
-      lat: Number(meta.dataset.lat) || 35.65,
-      lon: Number(meta.dataset.lon) || 139.75,
-      freq_khz: Number(meta.dataset.freqKhz) || 7074,
-      power_w: Number(meta.dataset.powerW) || 50,
-      antenna: meta.dataset.antenna || 'whip',
-      antenna_height_m: Number(meta.dataset.heightM) || 2.5,
-      attenuation_db: Number(meta.dataset.attenDb) || 3.0,
-      mode: meta.dataset.mode || 'HFIP12'
-    };
-    const anchorCallUp = anchor.callsign.toUpperCase();
-    const peers = (state.mobiles || []).filter((m) => (m.callsign || '').toUpperCase() !== anchorCallUp);
-    if (peers.length === 0) {
-      if (card) card.innerHTML = '';
-      return;
+  window.hfPulseToggleRefPinCoverage = function (callsign) {
+    if (!callsign) return;
+    if (state.pinnedRefCalls.has(callsign)) {
+      state.pinnedRefCalls.delete(callsign);
+    } else {
+      if (totalPinnedCount() >= MAX_PINNED_COVERAGES) {
+        const stEl = document.getElementById('mobileSaveStatus');
+        if (stEl) stEl.textContent = msg.overlayMaxAlert;
+        return;
+      }
+      state.pinnedRefCalls.add(callsign);
     }
+    map.closePopup();
+    renderPinnedOverlayStatus();
+    loadReferenceStations();
+    renderMobileCoverageFromMeta();
+  };
+
+  function populateReachAnchorSelect() {
+    const sel = document.getElementById('reachAnchorSel');
+    if (!sel) return;
+    const mobiles = state.mobiles || [];
+    const prev = sel.value;
+    let opts = '';
+    let defaultId = '';
+    for (const m of mobiles) {
+      const spd = Number(m.speed_kmh) || 0;
+      const icon = spd <= 0 ? '📡' : '🚗';
+      if (!defaultId && spd <= 0) defaultId = m.id;
+      opts += `<option value="${m.id}">${icon} ${m.callsign} (${m.grid} · ${Number(m.power_w).toFixed(0)}W ${m.antenna})</option>`;
+    }
+    if (!defaultId && mobiles.length > 0) defaultId = mobiles[0].id;
+    sel.innerHTML = opts;
+    if (prev && mobiles.some((m) => m.id === prev)) {
+      sel.value = prev;
+    } else if (defaultId) {
+      sel.value = defaultId;
+    }
+  }
+
+  window.hfPulseSetReachFreq = function (freqKHz) {
+    const el = document.getElementById('reachFreqInput');
+    if (el) el.value = Number(freqKHz).toFixed(1);
+    window.hfPulseRefreshReachTab();
+  };
+
+  window.hfPulseToggleReachOverlay = function (dir) {
+    state.reachMapOverlay = state.reachMapOverlay === dir ? '' : dir;
+    window.hfPulseRefreshReachTab();
+  };
+
+  window.hfPulseRefreshReachTab = async function () {
+    const container = document.getElementById('reachTabContent');
+    const sel = document.getElementById('reachAnchorSel');
+    const mobiles = state.mobiles || [];
+    if (!container || !sel || mobiles.length === 0) return;
+
+    const anchorM = mobiles.find((m) => m.id === sel.value) || mobiles[0];
+    if (!anchorM) return;
+
+    const freqEl = document.getElementById('reachFreqInput');
+    const modeEl = document.getElementById('reachModeSel');
+    const onlyInEl = document.getElementById('reachOnlyInFootprint');
+    const freqKHz = freqEl ? (Number(freqEl.value) || anchorM.freq_khz || 7074) : (anchorM.freq_khz || 7074);
+    const mode = modeEl ? (modeEl.value || 'HFIP12') : 'HFIP12';
+    const onlyIn = onlyInEl ? Boolean(onlyInEl.checked) : false;
+
+    const anchor = Object.assign({}, anchorM, { freq_khz: freqKHz, mode: mode });
+    const anchorCallUp = (anchor.callsign || '').toUpperCase();
+    const peers = mobiles.filter((m) => (m.callsign || '').toUpperCase() !== anchorCallUp);
 
     try {
       const res = await fetch('/v1/predict/station-reach', {
@@ -1270,106 +1393,143 @@
       const rc = data.reachability;
       if (!rc || !rc.outbound || !rc.inbound) return;
 
-      const buildSideBox = (dir, ev, title) => {
+      const buildPanel = (dir, ev, title, isOut) => {
         const allOk = ev.all_covered;
         const badgeCol = allOk ? 'good' : 'warn';
         const statusTxt = allOk
           ? `✅ ${msg.multiAllCovered} (${ev.covered_count}/${ev.total_count})`
           : `⚠ ${msg.multiPartialCovered} (${ev.covered_count}/${ev.total_count})`;
         const uncovTxt = (ev.uncovered_calls && ev.uncovered_calls.length)
-          ? ` · <span style="color:#fda4af;">${msg.multiUncoveredLbl} ${ev.uncovered_calls.join(', ')}</span>`
+          ? ` <span style="color:#fda4af;font-size:11px;">(${msg.multiUncoveredLbl} ${ev.uncovered_calls.join(', ')})</span>`
           : '';
         const mapActive = state.reachMapOverlay === dir;
-        const bestBtn = ev.best_common_band
-          ? `<button type="button" class="badge" onclick="window.hfPulseSelectMobileFreq && window.hfPulseSelectMobileFreq(${(ev.best_common_freq_mhz * 1000).toFixed(1)})" style="cursor:pointer;background:rgba(22,163,74,0.25);border:1px solid #16a34a;color:#e6f1ff;padding:1px 6px;">${msg.multiBestBandLbl}: <strong>${ev.best_common_band}</strong> (${ev.best_common_reach_count}/${ev.total_count})</button>`
-          : '';
-        return `<div style="background:#081528;border:1px solid ${allOk ? 'rgba(22,163,74,0.45)' : 'rgba(245,158,11,0.45)'};border-radius:6px;padding:6px 8px;">
-          <div style="display:flex;justify-content:space-between;align-items:center;gap:4px;margin-bottom:3px;">
-            <strong style="font-size:11px;color:${dir === 'outbound' ? '#4ade80' : '#d8b4fe'};">${title}</strong>
-            <button type="button" onclick="window.hfPulseToggleReachOverlay('${dir}')" style="cursor:pointer;font-size:10px;padding:1px 6px;border-radius:4px;border:1px solid ${mapActive ? '#a855f7' : 'rgba(148,163,184,0.35)'};background:${mapActive ? '#a855f7' : 'transparent'};color:${mapActive ? '#fff' : '#cbd5e1'};">${mapActive ? msg.multiMapOverlayOn : msg.multiMapOverlayOff}</button>
+
+        const bandBtns = (ev.band_summaries || []).map((bs) => {
+          const bAll = bs.reachable_count === bs.total_count;
+          const borderCol = bs.recommended ? '#16a34a' : (bAll ? '#65a30d' : (bs.reachable_count > 0 ? '#d97706' : '#475569'));
+          const bgCol = bs.recommended ? 'rgba(22,163,74,0.28)' : '#0a192e';
+          return `<button type="button" onclick="window.hfPulseSetReachFreq && window.hfPulseSetReachFreq(${(bs.freq_mhz * 1000).toFixed(1)})"
+            style="cursor:pointer;padding:2px 6px;border-radius:4px;font-size:11px;border:1px solid ${borderCol};background:${bgCol};color:#e6f1ff;">
+            <strong>${bs.band}</strong>${bs.recommended ? ' ★' : ''} ${bs.reachable_count}/${bs.total_count}
+          </button>`;
+        }).join('');
+
+        const filteredPeers = (ev.peers || []).filter((p) => !onlyIn || (p.in_footprint && p.reachable));
+        const rows = filteredPeers.length === 0
+          ? `<tr><td colspan="9" class="muted-note">${msg.noMatchingPeers}</td></tr>`
+          : filteredPeers.map((p) => {
+              const ok = p.in_footprint && p.reachable;
+              const badge = ok
+                ? `<span class="badge good">${msg.multiOkBadge}</span>`
+                : `<span class="badge bad">${msg.multiWeakBadge}</span>`;
+              const pwrInfo = isOut ? p.peer_grid : `${Number(p.peer_power_w).toFixed(0)}W ${p.peer_antenna}`;
+              return `<tr>
+                <td><strong>${p.peer_callsign}</strong> <span class="muted-note">(${pwrInfo})</span></td>
+                <td>${Math.round(p.distance_km)}km</td>
+                <td><code>${p.target_zone}</code></td>
+                <td>${p.reliability_pct}%</td>
+                <td>${p.snr.toFixed(1)}dB</td>
+                <td>${p.s_meter}</td>
+                <td>${p.est_throughput_kbps > 0 ? p.est_throughput_kbps.toFixed(1) : '-'}</td>
+                <td><strong>${p.best_band}</strong></td>
+                <td>${badge}</td>
+              </tr>`;
+            }).join('');
+
+        return `<div style="background:#081528;border:1px solid ${allOk ? 'rgba(22,163,74,0.45)' : 'rgba(245,158,11,0.45)'};border-radius:8px;padding:8px 10px;">
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;flex-wrap:wrap;margin-bottom:5px;">
+            <strong style="color:${isOut ? '#4ade80' : '#d8b4fe'};">${isOut ? '📤' : '📥'} ${title}</strong>
+            <span style="display:flex;gap:6px;align-items:center;">
+              <span class="badge ${badgeCol}">${statusTxt}</span>${uncovTxt}
+              <button type="button" onclick="window.hfPulseToggleReachOverlay('${dir}')" style="cursor:pointer;font-size:11px;padding:2px 7px;border-radius:4px;border:1px solid ${mapActive ? '#a855f7' : 'rgba(148,163,184,0.35)'};background:${mapActive ? '#a855f7' : 'transparent'};color:${mapActive ? '#fff' : '#cbd5e1'};">${mapActive ? msg.multiMapOverlayOn : msg.multiMapOverlayOff}</button>
+            </span>
           </div>
-          <div style="font-size:11px;display:flex;flex-wrap:wrap;gap:5px;align-items:center;">
-            <span class="badge ${badgeCol}">${statusTxt}</span>${uncovTxt} ${bestBtn}
-          </div>
+          <div style="display:flex;gap:4px;flex-wrap:wrap;margin-bottom:6px;">${bandBtns}</div>
+          <table class="band-table" style="font-size:11px;">
+            <thead><tr><th>Station</th><th>Dist</th><th>Zone</th><th>REL</th><th>S/N</th><th>S</th><th>kbps</th><th>Best</th><th></th></tr></thead>
+            <tbody>${rows}</tbody>
+          </table>
         </div>`;
       };
 
-      const buildRows = (ev, isOut) => (ev.peers || []).map((p) => {
-        const arrow = isOut ? `${ev.anchor_callsign} → ${p.peer_callsign}` : `${p.peer_callsign} → ${ev.anchor_callsign}`;
-        const badge = (p.in_footprint && p.reachable)
-          ? `<span class="badge good">${msg.multiOkBadge}</span>`
-          : `<span class="badge bad">${msg.multiWeakBadge}</span>`;
-        return `<tr>
-          <td><strong>${arrow}</strong></td>
-          <td>${Math.round(p.distance_km)}km</td>
-          <td><code>${p.target_zone}</code></td>
-          <td>${p.reliability_pct}%</td>
-          <td>${p.snr.toFixed(1)}dB</td>
-          <td>${p.s_meter}</td>
-          <td>${p.best_band}</td>
-          <td>${badge}</td>
-        </tr>`;
-      }).join('');
+      container.innerHTML = `<div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;">
+        ${buildPanel('outbound', rc.outbound, msg.multi1toNTitle, true)}
+        ${buildPanel('inbound', rc.inbound, msg.multiNto1Title, false)}
+      </div>`;
 
-      if (card) {
-        card.innerHTML = `<div style="background:rgba(168,85,247,0.08);border:1px solid rgba(168,85,247,0.32);border-radius:8px;padding:7px 9px;font-size:11px;">
-          <div style="display:grid;grid-template-columns:1fr 1fr;gap:6px;">
-            ${buildSideBox('outbound', rc.outbound, msg.multi1toNTitle)}
-            ${buildSideBox('inbound', rc.inbound, msg.multiNto1Title)}
-          </div>
-          <details style="margin-top:5px;">
-            <summary style="cursor:pointer;color:#94a3b8;font-size:11px;">${msg.multiDetailsLbl}</summary>
-            <table class="band-table" style="font-size:11px;margin-top:4px;">
-              <thead><tr><th>Link</th><th>Dist</th><th>Zone</th><th>REL</th><th>S/N</th><th>S</th><th>Best</th><th></th></tr></thead>
-              <tbody>${buildRows(rc.outbound, true)}${buildRows(rc.inbound, false)}</tbody>
-            </table>
-          </details>
-        </div>`;
-      }
+      // Render map overlay when Reach tab is active
+      const dockReach = document.getElementById('dockReach');
+      if (dockReach && dockReach.classList.contains('active')) {
+        mobileCoverageLayer.clearLayers();
+        state.activeCoverage = null;
+        state.activeRxCoverage = null;
+        state.pinnedCoverages = [];
 
-      // Optional map overlay when user toggles "Show on Map" on either card
-      if (state.reachMapOverlay === 'outbound' || state.reachMapOverlay === 'inbound') {
-        const isOut = state.reachMapOverlay === 'outbound';
-        const ev = isOut ? rc.outbound : rc.inbound;
-        for (const p of (ev.peers || [])) {
-          const tier = classifySNRToTier(p.snr);
-          const col = TIER_COLORS[tier] || TIER_COLORS.closed;
-          const dirLabel = isOut ? `${ev.anchor_callsign} → ${p.peer_callsign}` : `${p.peer_callsign} → ${ev.anchor_callsign}`;
-          const tip = `<strong>${dirLabel}</strong> (${ev.current_band}) · ${Math.round(p.distance_km)} km · Zone: <code>${p.target_zone}</code> · S/N ${p.snr.toFixed(1)} dB · ${p.s_meter} · REL ${p.reliability_pct}%`;
-          for (const lonShift of [0, 360]) {
-            L.polyline([[anchor.lat, anchor.lon + lonShift], [p.peer_lat, p.peer_lon + lonShift]], {
-              color: col,
-              weight: p.in_footprint && p.reachable ? 3.2 : 1.8,
-              dashArray: isOut ? '8 4' : '4 5',
-              opacity: p.in_footprint && p.reachable ? 0.95 : 0.6
-            })
-              .bindTooltip(tip)
-              .addTo(mobileCoverageLayer);
-          }
+        const fetchCov = async (qs) => {
+          const r = await fetch('/v1/predict/coverage?' + qs.toString());
+          if (!r.ok) return null;
+          const d = await r.json();
+          return d && d.coverage && d.coverage.zones ? d.coverage : null;
+        };
+
+        const anchorCov = await fetchCov(new URLSearchParams({
+          lat: String(anchor.lat),
+          lon: String(anchor.lon),
+          freq_khz: String(anchor.freq_khz),
+          power_w: String(anchor.power_w || 50),
+          antenna: anchor.antenna || 'dipole',
+          antenna_height_m: String(anchor.antenna_height_m || 10.0),
+          attenuation_db: String(anchor.attenuation_db || 0),
+          mode: anchor.mode
+        }));
+        if (anchorCov && state.reachMapOverlay !== 'inbound') {
+          state.activeCoverage = buildCoverageEntry(`${msg.fwdTxTag} (${anchor.callsign})`, 'tx', anchorCov, anchor.callsign);
+          drawCoverageRings(anchorCov, 'tx');
         }
-        if (!isOut && typeof fetchCov === 'function') {
-          const peerCovs = await Promise.all(peers.map((m) => fetchCov(new URLSearchParams({
-            lat: String(m.lat),
-            lon: String(m.lon),
-            freq_khz: String(anchor.freq_khz),
-            power_w: String(m.power_w || 50),
-            antenna: m.antenna || 'whip',
-            antenna_height_m: String(m.antenna_height_m || 2.5),
-            attenuation_db: String(m.attenuation_db || 0),
-            mode: anchor.mode
-          }))));
-          for (let i = 0; i < peers.length; i++) {
-            const pc = peerCovs[i];
-            if (!pc) continue;
-            state.pinnedCoverages.push(buildCoverageEntry(`📡 TX (${peers[i].callsign})`, 'rx', pc, peers[i].callsign));
-            drawCoverageRings(pc, 'rx');
+        if (state.reachMapOverlay === 'outbound' || state.reachMapOverlay === 'inbound') {
+          const isOut = state.reachMapOverlay === 'outbound';
+          const ev = isOut ? rc.outbound : rc.inbound;
+          for (const p of (ev.peers || [])) {
+            const tier = classifySNRToTier(p.snr);
+            const col = TIER_COLORS[tier] || TIER_COLORS.closed;
+            const dirLabel = isOut ? `${ev.anchor_callsign} → ${p.peer_callsign}` : `${p.peer_callsign} → ${ev.anchor_callsign}`;
+            const tip = `<strong>${dirLabel}</strong> (${ev.current_band}) · ${Math.round(p.distance_km)} km · Zone: <code>${p.target_zone}</code> · S/N ${p.snr.toFixed(1)} dB · ${p.s_meter} · REL ${p.reliability_pct}%`;
+            for (const lonShift of [0, 360]) {
+              L.polyline([[anchor.lat, anchor.lon + lonShift], [p.peer_lat, p.peer_lon + lonShift]], {
+                color: col,
+                weight: p.in_footprint && p.reachable ? 3.2 : 1.8,
+                dashArray: isOut ? '8 4' : '4 5',
+                opacity: p.in_footprint && p.reachable ? 0.95 : 0.6
+              })
+                .bindTooltip(tip)
+                .addTo(mobileCoverageLayer);
+            }
+          }
+          if (!isOut) {
+            const peerCovs = await Promise.all(peers.slice(0, MAX_PINNED_COVERAGES).map((m) => fetchCov(new URLSearchParams({
+              lat: String(m.lat),
+              lon: String(m.lon),
+              freq_khz: String(anchor.freq_khz),
+              power_w: String(m.power_w || 50),
+              antenna: m.antenna || 'whip',
+              antenna_height_m: String(m.antenna_height_m || 2.5),
+              attenuation_db: String(m.attenuation_db || 0),
+              mode: anchor.mode
+            }))));
+            for (let i = 0; i < peerCovs.length; i++) {
+              const pc = peerCovs[i];
+              if (!pc) continue;
+              const accent = PINNED_PALETTE[i % PINNED_PALETTE.length];
+              state.pinnedCoverages.push(buildCoverageEntry(`📡 TX (${peers[i].callsign})`, 'pinned', pc, peers[i].callsign));
+              drawCoverageRings(pc, 'pinned', accent, `${peers[i].callsign} (${pc.zones.band})`);
+            }
           }
         }
       }
     } catch (_err) {
       // Ignore transient errors
     }
-  }
+  };
 
   window.hfPulseSetCoverageViewMode = function (mode) {
     if (mode !== 'tx' && mode !== 'rx' && mode !== 'both') return;
@@ -1383,9 +1543,15 @@
     if (state.pinnedCoverageIds.has(id)) {
       state.pinnedCoverageIds.delete(id);
     } else {
+      if (totalPinnedCount() >= MAX_PINNED_COVERAGES) {
+        const stEl = document.getElementById('mobileSaveStatus');
+        if (stEl) stEl.textContent = msg.overlayMaxAlert;
+        return;
+      }
       state.pinnedCoverageIds.add(id);
     }
     map.closePopup();
+    renderPinnedOverlayStatus();
     renderMobileStationList();
     loadMobileStations();
     renderMobileCoverageFromMeta();
@@ -1415,7 +1581,7 @@
     };
   }
 
-  function drawCoverageRings(cov, role) {
+  function drawCoverageRings(cov, role, accentColor, labelText) {
     const z = cov.zones;
     const tier1 = z.coverage_tier || classifySNRToTier(z.est_one_hop_snr_db);
     const tier2 = stepDownTier(tier1);
@@ -1423,17 +1589,18 @@
     const twoHopColor = TIER_COLORS[tier2] || TIER_COLORS.marginal;
     const isRx = role === 'rx';
     const isPinned = role === 'pinned';
-    const oneHopDash = isRx ? '9 5' : (isPinned ? '4 6' : null);
+    const ringAccent = accentColor || (isRx ? '#d8b4fe' : '#38bdf8');
+    const oneHopDash = isRx ? '9 5' : (isPinned ? '6 4' : null);
     const twoHopDash = isRx ? '6 6' : '5 6';
-    const fillScale = isRx ? 0.65 : (isPinned ? 0.5 : 1.0);
+    const fillScale = isRx ? 0.65 : (isPinned ? 0.45 : 1.0);
 
     for (const lonShift of [0, 360]) {
       const center = [cov.lat, cov.lon + lonShift];
       if (z.two_hop_outer_km > 0) {
         L.circle(center, {
           radius: z.two_hop_outer_km * 1000,
-          color: isRx ? '#c084fc' : twoHopColor,
-          weight: isRx ? 1.5 : 1.3,
+          color: isPinned || isRx ? ringAccent : twoHopColor,
+          weight: isPinned || isRx ? 1.5 : 1.3,
           dashArray: twoHopDash,
           fillColor: twoHopColor,
           fillOpacity: 0.08 * fillScale,
@@ -1443,8 +1610,8 @@
       if (z.one_hop_outer_km > 0) {
         L.circle(center, {
           radius: z.one_hop_outer_km * 1000,
-          color: isRx ? '#d8b4fe' : (isPinned ? '#38bdf8' : tierColor),
-          weight: isRx ? 2.2 : 2.0,
+          color: isPinned || isRx ? ringAccent : tierColor,
+          weight: isPinned || isRx ? 2.2 : 2.0,
           dashArray: oneHopDash,
           fillColor: tierColor,
           fillOpacity: 0.16 * fillScale,
@@ -1464,13 +1631,23 @@
       }
       L.circle(center, {
         radius: z.ground_wave_km * 1000,
-        color: isRx ? '#c084fc' : TIER_COLORS.strong,
+        color: isPinned || isRx ? ringAccent : TIER_COLORS.strong,
         weight: 2.0,
-        dashArray: isRx ? '5 4' : null,
+        dashArray: isPinned || isRx ? '5 4' : null,
         fillColor: TIER_COLORS.strong,
         fillOpacity: 0.24 * fillScale,
         interactive: false
       }).addTo(mobileCoverageLayer);
+
+      if (isPinned && labelText && lonShift === 0) {
+        const badgeIcon = L.divIcon({
+          className: '',
+          html: `<div style="background:#081528;color:${ringAccent};border:1px solid ${ringAccent};border-radius:4px;padding:1px 5px;font-size:10px;font-weight:700;white-space:nowrap;box-shadow:0 1px 4px rgba(0,0,0,0.6);">👁 ${labelText}</div>`,
+          iconSize: [0, 0],
+          iconAnchor: [-8, 12]
+        });
+        L.marker(center, { icon: badgeIcon, interactive: false }).addTo(mobileCoverageLayer);
+      }
     }
   }
 
@@ -1522,13 +1699,8 @@
 
     const activeTxCallUp = (meta.dataset.callsign || '').toUpperCase();
     const activeRxCallUp = (meta.dataset.rxCallsign || '').toUpperCase();
-    const pinnedStations = (state.mobiles || []).filter((m) => {
-      if (!state.pinnedCoverageIds.has(m.id)) return false;
-      const c = (m.callsign || '').toUpperCase();
-      if (showTx && c === activeTxCallUp) return false;
-      if (showRx && c === activeRxCallUp) return false;
-      return true;
-    });
+    const pinnedSpecs = collectPinnedOverlaySpecs(Number(meta.dataset.freqKhz) || 7074, meta.dataset.mode || 'HFIP12');
+    renderPinnedOverlayStatus();
 
     try {
       const fetchCov = async (qs) => {
@@ -1541,15 +1713,15 @@
       const [txCov, rxCov, ...pinnedCovs] = await Promise.all([
         fetchCov(txParams),
         showRx && rxParams ? fetchCov(rxParams) : Promise.resolve(null),
-        ...pinnedStations.map((m) => fetchCov(new URLSearchParams({
-          lat: String(m.lat),
-          lon: String(m.lon),
-          freq_khz: String(m.freq_khz || meta.dataset.freqKhz || 7074),
-          power_w: String(m.power_w || 50),
-          antenna: m.antenna || 'whip',
-          antenna_height_m: String(m.antenna_height_m || 2.5),
-          attenuation_db: String(m.attenuation_db || 0),
-          mode: m.mode || meta.dataset.mode || 'HFIP12'
+        ...pinnedSpecs.map((sp) => fetchCov(new URLSearchParams({
+          lat: String(sp.lat),
+          lon: String(sp.lon),
+          freq_khz: String(sp.freq_khz),
+          power_w: String(sp.power_w),
+          antenna: sp.antenna,
+          antenna_height_m: String(sp.antenna_height_m),
+          attenuation_db: String(sp.attenuation_db),
+          mode: sp.mode
         })))
       ]);
 
@@ -1565,14 +1737,15 @@
         state.activeRxCoverage = buildCoverageEntry(`${msg.revTxTag} (${meta.dataset.rxCallsign || 'Partner'})`, 'rx', rxCov, meta.dataset.rxCallsign || '');
         drawCoverageRings(rxCov, 'rx');
       }
-      for (let i = 0; i < pinnedStations.length; i++) {
+      for (let i = 0; i < pinnedSpecs.length; i++) {
         const pc = pinnedCovs[i];
         if (!pc) continue;
-        state.pinnedCoverages.push(buildCoverageEntry(`👁 ${pinnedStations[i].callsign}`, 'pinned', pc, pinnedStations[i].callsign));
-        drawCoverageRings(pc, 'pinned');
+        const sp = pinnedSpecs[i];
+        const accent = PINNED_PALETTE[i % PINNED_PALETTE.length];
+        const hopInfo = pc.zones.one_hop_outer_km > 0 ? `~${Math.round(pc.zones.one_hop_outer_km)}km` : `${Math.round(pc.zones.ground_wave_km)}km`;
+        state.pinnedCoverages.push(buildCoverageEntry(`👁 ${sp.callsign}`, 'pinned', pc, sp.callsign));
+        drawCoverageRings(pc, 'pinned', accent, `${sp.callsign} ${pc.zones.band} (${hopInfo})`);
       }
-
-      await renderStationReachCard(meta, fetchCov);
 
       // Draw From -> To great-circle link simultaneously over coverage rings when partner station is selected
       if (hasRx) {
@@ -1991,7 +2164,9 @@
       const data = await res.json();
       state.mobiles = data.mobiles || [];
       renderMobileStationList();
+      renderPinnedOverlayStatus();
       populateSimStationSelects();
+      populateReachAnchorSelect();
       populateVoacapStationSelects();
       renderMobileMarkersFromState();
     } catch (_err) {
@@ -2381,7 +2556,7 @@
       document.querySelectorAll('.dock-tab').forEach((t) => t.classList.remove('active'));
       document.querySelectorAll('.dock-panel').forEach((p) => p.classList.remove('active'));
       tab.classList.add('active');
-      const tabMap = { voacap: 'dockVoacap', mobile: 'dockMobile', websdr: 'dockWebsdr', solar: 'dockSolar' };
+      const tabMap = { voacap: 'dockVoacap', mobile: 'dockMobile', reach: 'dockReach', websdr: 'dockWebsdr', solar: 'dockSolar' };
       const targetId = tabMap[tab.dataset.tab] || 'dockVoacap';
       const panel = document.getElementById(targetId);
       if (panel) panel.classList.add('active');
@@ -2391,6 +2566,11 @@
         qthDxLayer.clearLayers();
         zoneLayer.clearLayers();
         renderMobileCoverageFromMeta();
+      } else if (tab.dataset.tab === 'reach') {
+        qthDxLayer.clearLayers();
+        zoneLayer.clearLayers();
+        populateReachAnchorSelect();
+        window.hfPulseRefreshReachTab();
       } else {
         mobileCoverageLayer.clearLayers();
         if (tab.dataset.tab === 'voacap') {

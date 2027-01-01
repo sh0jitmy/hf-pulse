@@ -185,7 +185,7 @@ func TestHTMXRadarPagesAndPartials(t *testing.T) {
 		{
 			name:     "Japanese SSR Dashboard (?lang=ja)",
 			path:     "/?lang=ja",
-			contains: []string{`<html lang="ja">`, "HF 短波伝播予測", "表示レイヤー", "HF 放送局・ビーコン", "24時間 伝播チャート", "太陽黒点(SSN)履歴"},
+			contains: []string{`<html lang="ja">`, "HF 短波伝播予測", "表示レイヤー", "HF 放送局・ビーコン", "覆域包含 &amp; マルチ局 (1:N / N:1)", "24時間 伝播チャート", "太陽黒点(SSN)履歴"},
 		},
 		{
 			name:     "Japanese Solar History Partial (?lang=ja)",
@@ -200,12 +200,12 @@ func TestHTMXRadarPagesAndPartials(t *testing.T) {
 		{
 			name:     "Mobile Coverage Footprint Simulator Partial (HF-IP 24kHz)",
 			path:     "/ui/components/mobile-sim?callsign=JA1MOB/M&lat=35.65&lon=139.75&freq_khz=7074&power_w=50&antenna=whip&antenna_height_m=2.5&attenuation_db=3.0&heading_deg=245&speed_kmh=60&mode=HFIP24&rx_callsign=JA6MAR/MM&rx_lat=32.75&rx_lon=129.87",
-			contains: []string{"Station Coverage Simulator", "Fwd TX Coverage Footprint", "Rev TX (Partner) Coverage Footprint", "stationReachCard", "Both TX", "Auto-Move", "Partner (Rev TX) Quick RF Settings", "Managed Stations", "Bidirectional Link Check", "TX Power Comparison", "Antenna Comparison", "7074.0 kHz", "HF-IP 24 kHz", "24.0 kHz"},
+			contains: []string{"Station Coverage Simulator", "Fwd TX Coverage Footprint", "Rev TX (Partner) Coverage Footprint", "pinnedOverlayStatus", "Both TX", "Auto-Move", "Partner (Rev TX) Quick RF Settings", "Managed Stations", "Bidirectional Link Check", "TX Power Comparison", "Antenna Comparison", "7074.0 kHz", "HF-IP 24 kHz", "24.0 kHz"},
 		},
 		{
 			name:     "Japanese Mobile Coverage Footprint Simulator (?lang=ja)",
 			path:     "/ui/components/mobile-sim?lang=ja&lat=35.65&lon=139.75&heading_deg=90&speed_kmh=0&mode=HFIP48&rx_callsign=JA6MAR/MM&rx_lat=32.75&rx_lon=129.87",
-			contains: []string{"局 覆域シミュレーター", "往路TX 覆域 (カバレッジ) サマリー", "復路TX (相手局) 覆域サマリー", "stationReachCard", "双方向TX 同時", "自動移動", "相手局 (復路TX) クイック設定", "登録・シミュレート中の局一覧", "双方向リンク成立チェック", "送信出力比較", "アンテナ比較", "進行方向", "速度", "HF-IP 48 kHz"},
+			contains: []string{"局 覆域シミュレーター", "往路TX 覆域 (カバレッジ) サマリー", "復路TX (相手局) 覆域サマリー", "pinnedOverlayStatus", "双方向TX 同時", "自動移動", "相手局 (復路TX) クイック設定", "登録・シミュレート中の局一覧", "双方向リンク成立チェック", "送信出力比較", "アンテナ比較", "進行方向", "速度", "HF-IP 48 kHz"},
 		},
 		{
 			name:     "SSN ML Forecast Partial (Ridge ML)",
