@@ -200,12 +200,12 @@ func TestHTMXRadarPagesAndPartials(t *testing.T) {
 		{
 			name:     "Mobile Coverage Footprint Simulator Partial (HF-IP 24kHz)",
 			path:     "/ui/components/mobile-sim?callsign=JA1MOB/M&lat=35.65&lon=139.75&freq_khz=7074&power_w=50&antenna=whip&antenna_height_m=2.5&attenuation_db=3.0&heading_deg=245&speed_kmh=60&mode=HFIP24&rx_callsign=JA6MAR/MM&rx_lat=32.75&rx_lon=129.87",
-			contains: []string{"Station Coverage Simulator", "Coverage Footprint", "Managed Stations", "Bidirectional Link Check", "TX Power Comparison", "Antenna Comparison", "7074.0 kHz", "HF-IP 24 kHz", "24.0 kHz"},
+			contains: []string{"Station Coverage Simulator", "TX Coverage Footprint", "RX Coverage Footprint", "Both (TX/RX)", "Partner (RX) Quick RF Settings", "Managed Stations", "Bidirectional Link Check", "TX Power Comparison", "Antenna Comparison", "7074.0 kHz", "HF-IP 24 kHz", "24.0 kHz"},
 		},
 		{
 			name:     "Japanese Mobile Coverage Footprint Simulator (?lang=ja)",
 			path:     "/ui/components/mobile-sim?lang=ja&lat=35.65&lon=139.75&heading_deg=90&speed_kmh=0&mode=HFIP48&rx_callsign=JA6MAR/MM&rx_lat=32.75&rx_lon=129.87",
-			contains: []string{"局 覆域シミュレーター", "覆域 (カバレッジ) サマリー", "登録・シミュレート中の局一覧", "双方向リンク成立チェック", "送信出力比較", "アンテナ比較", "進行方向", "速度", "HF-IP 48 kHz"},
+			contains: []string{"局 覆域シミュレーター", "TX 覆域 (カバレッジ) サマリー", "RX 覆域 (カバレッジ) サマリー", "TX＋RX 同時", "相手局 (RX) クイック設定", "登録・シミュレート中の局一覧", "双方向リンク成立チェック", "送信出力比較", "アンテナ比較", "進行方向", "速度", "HF-IP 48 kHz"},
 		},
 		{
 			name:     "SSN ML Forecast Partial (Ridge ML)",
