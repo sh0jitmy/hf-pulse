@@ -240,6 +240,18 @@ func TestHFIPBandwidthsMobileParamsAndOptimalBand(t *testing.T) {
 	assert.Positive(t, cov.Zones.GroundWaveKM)
 	assert.Len(t, cov.RangeRecommendations, 3)
 	assert.NotEmpty(t, cov.BandCoverages)
+
+	adv, err := domain.EvaluateStationPairAdvisor(
+		domain.MobileStation{Callsign: "JA1MOB/M", Lat: 35.45, Lon: 139.35, FreqKHz: 7074, PowerW: 50, Antenna: "whip", AntennaHeightM: 2.5, AttenuationDB: 3.0, Mode: "HFIP12"},
+		domain.MobileStation{Callsign: "JA6MAR/MM", Lat: 32.75, Lon: 129.87, FreqKHz: 7074, PowerW: 100, Antenna: "vertical", AntennaHeightM: 6.0, AttenuationDB: 1.5, Mode: "HFIP12"},
+		sw, "test-v1", now,
+	)
+	require.NoError(t, err)
+	assert.Greater(t, adv.DistanceKM, 500.0)
+	assert.NotEmpty(t, adv.Forward.OptimalBand)
+	assert.NotEmpty(t, adv.Reverse.OptimalBand)
+	assert.Len(t, adv.PowerOptions, 6)
+	assert.Len(t, adv.AntennaOptions, 7)
 }
 
 func TestSolarForecastMLAlgorithmsAndBacktest(t *testing.T) {

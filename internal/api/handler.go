@@ -181,6 +181,7 @@ func (s *Server) registerRoutes() {
 	s.mux.HandleFunc("GET /v1/predict", s.handlePredict)
 	s.mux.HandleFunc("GET /v1/predict/zones", s.handlePredictZones)
 	s.mux.HandleFunc("GET /v1/predict/coverage", s.handlePredictCoverage)
+	s.mux.HandleFunc("POST /v1/predict/advisor", s.handlePredictAdvisor)
 	s.mux.HandleFunc("GET /v1/status", s.handleStatus)
 	s.mux.HandleFunc("GET /v1/space-weather", s.handleSpaceWeather)
 	s.mux.HandleFunc("GET /v1/space-weather/history", s.handleSpaceWeatherHistory)
@@ -450,6 +451,29 @@ func (s *Server) handlePredictCoverage(w http.ResponseWriter, r *http.Request) {
 		"generated_at": meta.GeneratedAt,
 		"source_ages":  meta.SourceAges,
 		"coverage":     cov,
+	})
+}
+
+func (s *Server) handlePredictAdvisor(w http.ResponseWriter, r *http.Request) {
+	r.Body = http.MaxBytesReader(w, r.Body, 1<<20)
+	var req struct {
+		From domain.MobileStation `json:"from"`
+		To   domain.MobileStation `json:"to"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid advisor payload"})
+		return
+	}
+	res, meta, err := s.deps.Predict.StationPairAdvisor(r.Context(), req.From, req.To)
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"degraded":     meta.Degraded,
+		"generated_at": meta.GeneratedAt,
+		"source_ages":  meta.SourceAges,
+		"advisor":      res,
 	})
 }
 

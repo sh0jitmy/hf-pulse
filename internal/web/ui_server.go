@@ -676,6 +676,34 @@ func (s *UIServer) handleMobileSimulator(w http.ResponseWriter, r *http.Request)
 		}
 	}
 
+	// Optional partner station (To / RX) for bidirectional link & equipment advisor.
+	rxCallsign := strings.ToUpper(strings.TrimSpace(q.Get("rx_callsign")))
+	rxLat, errRLat := strconv.ParseFloat(strings.TrimSpace(q.Get("rx_lat")), 64)
+	rxLon, errRLon := strconv.ParseFloat(strings.TrimSpace(q.Get("rx_lon")), 64)
+	hasRX := rxCallsign != "" && errRLat == nil && errRLon == nil
+	rxPowerW := 100.0
+	if raw := strings.TrimSpace(q.Get("rx_power_w")); raw != "" {
+		if v, err := strconv.ParseFloat(raw, 64); err == nil && v > 0 {
+			rxPowerW = v
+		}
+	}
+	rxAntenna := strings.TrimSpace(q.Get("rx_antenna"))
+	if rxAntenna == "" {
+		rxAntenna = "dipole"
+	}
+	rxHeightM := 10.0
+	if raw := strings.TrimSpace(q.Get("rx_height_m")); raw != "" {
+		if v, err := strconv.ParseFloat(raw, 64); err == nil && v > 0 {
+			rxHeightM = v
+		}
+	}
+	rxAttenDB := 1.0
+	if raw := strings.TrimSpace(q.Get("rx_atten_db")); raw != "" {
+		if v, err := strconv.ParseFloat(raw, 64); err == nil && v >= 0 {
+			rxAttenDB = v
+		}
+	}
+
 	data := map[string]any{
 		"Callsign":       callsign,
 		"Grid":           grid,
@@ -689,6 +717,14 @@ func (s *UIServer) handleMobileSimulator(w http.ResponseWriter, r *http.Request)
 		"Mode":           mode,
 		"HeadingDeg":     headingDeg,
 		"SpeedKmh":       speedKmh,
+		"HasRX":          hasRX,
+		"RXCallsign":     rxCallsign,
+		"RXLat":          rxLat,
+		"RXLon":          rxLon,
+		"RXPowerW":       rxPowerW,
+		"RXAntenna":      rxAntenna,
+		"RXHeightM":      rxHeightM,
+		"RXAttenDB":      rxAttenDB,
 	}
 
 	if s.deps.Predict == nil {
@@ -712,6 +748,36 @@ func (s *UIServer) handleMobileSimulator(w http.ResponseWriter, r *http.Request)
 		data["ErrorMsg"] = err.Error()
 	} else {
 		data["Coverage"] = &cov
+		if hasRX {
+			fromSt := domain.MobileStation{
+				Callsign:       callsign,
+				Grid:           cov.Grid,
+				Lat:            cov.Lat,
+				Lon:            cov.Lon,
+				FreqKHz:        freqKHz,
+				PowerW:         powerW,
+				Antenna:        antenna,
+				AntennaHeightM: heightM,
+				AttenuationDB:  attenDB,
+				Mode:           mode,
+				BandwidthHz:    domain.BandwidthForMode(mode),
+			}
+			toSt := domain.MobileStation{
+				Callsign:       rxCallsign,
+				Lat:            rxLat,
+				Lon:            rxLon,
+				FreqKHz:        freqKHz,
+				PowerW:         rxPowerW,
+				Antenna:        rxAntenna,
+				AntennaHeightM: rxHeightM,
+				AttenuationDB:  rxAttenDB,
+				Mode:           mode,
+				BandwidthHz:    domain.BandwidthForMode(mode),
+			}
+			if adv, _, aerr := s.deps.Predict.StationPairAdvisor(r.Context(), fromSt, toSt); aerr == nil {
+				data["Advisor"] = &adv
+			}
+		}
 	}
 	s.renderPartial(w, r, "mobile_simulator.html", data)
 }

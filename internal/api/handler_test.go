@@ -317,6 +317,18 @@ func TestAPIEndpointsAndAcceptanceCriteria(t *testing.T) {
 	assert.InDelta(t, 24000.0, covResp.Coverage.BandwidthHz, 0.1)
 	assert.Len(t, covResp.Coverage.RangeRecommendations, 3)
 
+	advPayload := `{"from":{"callsign":"JA1MOB/M","lat":35.45,"lon":139.35,"freq_khz":7074,"power_w":50,"antenna":"whip","antenna_height_m":2.5,"attenuation_db":3,"mode":"HFIP12"},"to":{"callsign":"JA6MAR/MM","lat":32.75,"lon":129.87,"freq_khz":7074,"power_w":100,"antenna":"vertical","antenna_height_m":6,"attenuation_db":1.5,"mode":"HFIP12"}}`
+	res, err = client.Post(ts.URL+"/v1/predict/advisor", "application/json", bytes.NewBufferString(advPayload))
+	require.NoError(t, err)
+	assert.Equal(t, http.StatusOK, res.StatusCode)
+	var advResp struct {
+		Advisor domain.StationPairAdvisorResult `json:"advisor"`
+	}
+	require.NoError(t, json.NewDecoder(res.Body).Decode(&advResp))
+	_ = res.Body.Close()
+	assert.Len(t, advResp.Advisor.PowerOptions, 6)
+	assert.Len(t, advResp.Advisor.AntennaOptions, 7)
+
 	res, err = client.Get(ts.URL + "/v1/space-weather/history?days=4015&forecast_days=30&algo=ensemble-ml")
 	require.NoError(t, err)
 	assert.Equal(t, http.StatusOK, res.StatusCode)

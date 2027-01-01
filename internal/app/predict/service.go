@@ -175,6 +175,18 @@ func (s *Service) MobileCoverage(ctx context.Context, req domain.MobileCoverageR
 	return res, meta, nil
 }
 
+// StationPairAdvisor evaluates bidirectional propagation (From->To and To->From) and
+// computes Power & Antenna What-If comparison tables for selecting optimal HF/HF-IP equipment.
+func (s *Service) StationPairAdvisor(ctx context.Context, from, to domain.MobileStation) (domain.StationPairAdvisorResult, domain.ResponseMeta, error) {
+	now := time.Now().UTC()
+	sw, meta := s.currentSpaceWeatherAndMeta(ctx, now)
+	res, err := domain.EvaluateStationPairAdvisor(from, to, sw, s.predictor.ModelVersion(), now)
+	if err != nil {
+		return domain.StationPairAdvisorResult{}, meta, err
+	}
+	return res, meta, nil
+}
+
 // SolarHistoryAndForecast returns historical SSN/SFI observations (facts, merged with
 // the bundled Solar Cycle 24-25 baseline when DB history is sparse) and time-series forecast (model).
 func (s *Service) SolarHistoryAndForecast(ctx context.Context, historyDays, forecastDays int) (domain.SolarSeriesResult, domain.ResponseMeta, error) {

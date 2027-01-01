@@ -36,10 +36,11 @@
       ctxClearQTH: '❌ Clear QTH Pin',
       ctxClearDX: '❌ Clear DX Pin',
       ctxClearBoth: '❌ Clear QTH & DX Pins',
-      setAsQTH: 'QTH',
-      setAsDX: 'DX',
-      clearQTHBtn: 'Clear QTH',
-      clearDXBtn: 'Clear DX',
+      setAsQTH: 'From',
+      setAsDX: 'To',
+      clearQTHBtn: 'From ✓',
+      clearDXBtn: 'To ✓',
+      noPartnerOpt: 'Partner: None (Coverage Only)',
       lockBtn: '🔓 Lock',
       unlockBtn: '🔒 Locked',
       lockedTag: '🔒 Locked',
@@ -79,10 +80,11 @@
       ctxClearQTH: '❌ QTH (自局) を解除',
       ctxClearDX: '❌ DX (相手局) を解除',
       ctxClearBoth: '❌ QTH / DX を両方解除',
-      setAsQTH: 'QTH',
-      setAsDX: 'DX',
-      clearQTHBtn: 'QTH解除',
-      clearDXBtn: 'DX解除',
+      setAsQTH: '送信局',
+      setAsDX: '相手局',
+      clearQTHBtn: '送信局 ✓',
+      clearDXBtn: '相手局 ✓',
+      noPartnerOpt: '相手局: なし (覆域のみ)',
       lockBtn: '🔓 固定する',
       unlockBtn: '🔒 固定中',
       lockedTag: '🔒 位置固定',
@@ -170,15 +172,18 @@
     mode: '',
     theme: 'dark',
     txGrid: 'PM95',
-    rxGrid: 'CM87',
-    txLat: null,
-    txLon: null,
-    rxLat: null,
-    rxLon: null,
-    txCallsign: '',
-    rxCallsign: '',
-    txHeightM: 0,
-    txAttenDB: 0,
+    rxGrid: 'PM52',
+    txLat: 35.45,
+    txLon: 139.35,
+    rxLat: 32.75,
+    rxLon: 129.87,
+    txCallsign: 'JA1MOB/M',
+    rxCallsign: 'JA6MAR/MM',
+    txPowerW: 50,
+    txAntenna: 'whip',
+    txMode: 'HFIP12',
+    txHeightM: 2.5,
+    txAttenDB: 3.0,
     showQTH: false,
     showDX: false,
     showQTHDX: false,
@@ -376,23 +381,17 @@
   }
 
   async function triggerVOACAPRefresh() {
-    const tx = document.getElementById('txGridInput');
-    const rx = document.getElementById('rxGridInput');
-    const pw = document.getElementById('powerInput');
-    const ant = document.getElementById('antennaInput');
     const tzSel = document.querySelector('#dockVoacapBody select[name="tz"]');
     const metricSel = document.querySelector('#dockVoacapBody select[name="metric"]');
     const modeSel = document.querySelector('#dockVoacapBody select[name="mode"]');
-    if (tx) tx.value = state.txGrid;
-    if (rx) rx.value = state.rxGrid;
     const qs = new URLSearchParams({
       tx_grid: state.txGrid,
       rx_grid: state.rxGrid,
-      power_w: pw ? pw.value : '100',
-      antenna: ant ? ant.value : 'yagi',
-      tz: tzSel ? tzSel.value : 'utc',
+      power_w: String(Math.round(state.txPowerW || 50)),
+      antenna: state.txAntenna || 'whip',
+      tz: tzSel ? tzSel.value : 'jst',
       metric: metricSel ? metricSel.value : 'rel',
-      mode: modeSel ? modeSel.value : 'SSB'
+      mode: modeSel ? modeSel.value : (state.txMode || 'HFIP12')
     });
     if (state.txCallsign) qs.set('tx_label', state.txCallsign);
     if (state.rxCallsign) qs.set('rx_label', state.rxCallsign);
@@ -407,11 +406,168 @@
       body.innerHTML = await res.text();
       if (window.htmx) window.htmx.process(body);
       populateVoacapStationSelects();
-      updateQTHTooltip();
     } catch (_err) {
       // Ignore transient errors
     }
   }
+
+  function buildSimQSFromStations(fromM, toM) {
+    const qs = new URLSearchParams({
+      callsign: fromM.callsign || 'JA1MOB/M',
+      lat: String(fromM.lat || 35.45),
+      lon: String(fromM.lon || 139.35),
+      freq_khz: String(fromM.freq_khz || 7074),
+      power_w: String(fromM.power_w || 50),
+      antenna: fromM.antenna || 'whip',
+      antenna_height_m: String(fromM.antenna_height_m || 2.5),
+      attenuation_db: String(fromM.attenuation_db || 0),
+      heading_deg: String(fromM.heading_deg || 0),
+      speed_kmh: String(fromM.speed_kmh || 0),
+      mode: fromM.mode || 'HFIP12'
+    });
+    if (toM) {
+      qs.set('rx_callsign', toM.callsign || '');
+      qs.set('rx_lat', String(toM.lat));
+      qs.set('rx_lon', String(toM.lon));
+      qs.set('rx_power_w', String(toM.power_w || 100));
+      qs.set('rx_antenna', toM.antenna || 'dipole');
+      qs.set('rx_height_m', String(toM.antenna_height_m || 10));
+      qs.set('rx_atten_db', String(toM.attenuation_db || 1));
+    }
+    return qs.toString();
+  }
+
+  function populateSimStationSelects() {
+    const fromSel = document.getElementById('simFromStationSel');
+    const toSel = document.getElementById('simToStationSel');
+    const mobiles = state.mobiles || [];
+    const meta = document.getElementById('mobileCoverageMeta');
+    const curFrom = meta ? (meta.dataset.callsign || '').toUpperCase() : state.txCallsign.toUpperCase();
+    const curTo = meta ? (meta.dataset.rxCallsign || '').toUpperCase() : state.rxCallsign.toUpperCase();
+
+    if (fromSel) {
+      let opts = '';
+      for (const m of mobiles) {
+        const sel = (m.callsign || '').toUpperCase() === curFrom ? ' selected' : '';
+        opts += `<option value="${m.id}"${sel}>TX: ${m.callsign} (${m.grid})</option>`;
+      }
+      fromSel.innerHTML = opts || `<option value="">TX: ${curFrom || 'Station'}</option>`;
+    }
+    if (toSel) {
+      let opts = `<option value="">${msg.noPartnerOpt}</option>`;
+      for (const m of mobiles) {
+        const sel = curTo && (m.callsign || '').toUpperCase() === curTo ? ' selected' : '';
+        opts += `<option value="${m.id}"${sel}>RX: ${m.callsign} (${m.grid})</option>`;
+      }
+      toSel.innerHTML = opts;
+    }
+  }
+
+  window.hfPulseSelectSimStation = function (role, id) {
+    const mobiles = state.mobiles || [];
+    const meta = document.getElementById('mobileCoverageMeta');
+    const curFromCall = meta ? (meta.dataset.callsign || '').toUpperCase() : state.txCallsign.toUpperCase();
+    const curToCall = meta ? (meta.dataset.rxCallsign || '').toUpperCase() : state.rxCallsign.toUpperCase();
+    let fromM = mobiles.find((x) => (x.callsign || '').toUpperCase() === curFromCall) || mobiles[0];
+    let toM = mobiles.find((x) => (x.callsign || '').toUpperCase() === curToCall) || null;
+
+    if (role === 'from') {
+      const picked = mobiles.find((x) => x.id === id);
+      if (!picked) return;
+      fromM = picked;
+      if (toM && toM.id === fromM.id) toM = null;
+    } else {
+      toM = id ? (mobiles.find((x) => x.id === id) || null) : null;
+      if (toM && fromM && toM.id === fromM.id) toM = null;
+    }
+    if (!fromM) return;
+
+    state.txCallsign = fromM.callsign;
+    state.txGrid = fromM.grid;
+    state.txLat = fromM.lat;
+    state.txLon = fromM.lon;
+    state.txPowerW = fromM.power_w || 50;
+    state.txAntenna = fromM.antenna || 'whip';
+    state.txHeightM = fromM.antenna_height_m || 2.5;
+    state.txAttenDB = fromM.attenuation_db || 0;
+    state.txMode = fromM.mode || 'HFIP12';
+
+    if (toM) {
+      state.rxCallsign = toM.callsign;
+      state.rxGrid = toM.grid;
+      state.rxLat = toM.lat;
+      state.rxLon = toM.lon;
+    } else {
+      state.rxCallsign = '';
+    }
+
+    const qs = buildSimQSFromStations(fromM, toM);
+    if (window.htmx) {
+      window.htmx.ajax('GET', `/ui/components/mobile-sim?${qs}`, {
+        target: '#dockMobileBody',
+        swap: 'innerHTML'
+      });
+    }
+    triggerVOACAPRefresh();
+    renderMobileStationList();
+  };
+
+  window.hfPulseSwapSimStations = function () {
+    const mobiles = state.mobiles || [];
+    const meta = document.getElementById('mobileCoverageMeta');
+    const curFromCall = (meta ? meta.dataset.callsign : state.txCallsign || '').toUpperCase();
+    const curToCall = (meta ? meta.dataset.rxCallsign : state.rxCallsign || '').toUpperCase();
+    const fromM = mobiles.find((x) => (x.callsign || '').toUpperCase() === curFromCall);
+    const toM = mobiles.find((x) => (x.callsign || '').toUpperCase() === curToCall);
+    if (!fromM || !toM) return;
+
+    state.txCallsign = toM.callsign;
+    state.txGrid = toM.grid;
+    state.txLat = toM.lat;
+    state.txLon = toM.lon;
+    state.txPowerW = toM.power_w || 50;
+    state.txAntenna = toM.antenna || 'whip';
+    state.txHeightM = toM.antenna_height_m || 2.5;
+    state.txAttenDB = toM.attenuation_db || 0;
+    state.txMode = toM.mode || 'HFIP12';
+
+    state.rxCallsign = fromM.callsign;
+    state.rxGrid = fromM.grid;
+    state.rxLat = fromM.lat;
+    state.rxLon = fromM.lon;
+
+    const qs = buildSimQSFromStations(toM, fromM);
+    if (window.htmx) {
+      window.htmx.ajax('GET', `/ui/components/mobile-sim?${qs}`, {
+        target: '#dockMobileBody',
+        swap: 'innerHTML'
+      });
+    }
+    triggerVOACAPRefresh();
+    renderMobileStationList();
+  };
+
+  window.hfPulseApplySimPower = function (powerW) {
+    const el = document.getElementById('mobPowerInput');
+    const form = document.getElementById('mobileSimForm');
+    if (el && form) {
+      el.value = String(powerW);
+      state.txPowerW = Number(powerW);
+      form.requestSubmit();
+      triggerVOACAPRefresh();
+    }
+  };
+
+  window.hfPulseApplySimAntenna = function (ant) {
+    const el = document.getElementById('mobAntSelect');
+    const form = document.getElementById('mobileSimForm');
+    if (el && form) {
+      el.value = ant;
+      state.txAntenna = ant;
+      form.requestSubmit();
+      triggerVOACAPRefresh();
+    }
+  };
 
   function populateVoacapStationSelects() {
     const txSel = document.getElementById('voacapTxStationSel');
@@ -693,10 +849,13 @@
       state.txCallsign = callsign || '';
       state.txLat = hasLatLon ? lat : null;
       state.txLon = hasLatLon ? lon : null;
+      state.txPowerW = Number(powerW) || 50;
+      state.txAntenna = antenna || 'whip';
+      state.txMode = mode || 'HFIP12';
       state.txHeightM = Number(heightM) || 0;
       state.txAttenDB = Number(attenDB) || 0;
-      state.showQTH = true;
-      state.showQTHDX = true;
+      state.showQTH = false;
+      state.showQTHDX = false;
       const txInput = document.getElementById('txGridInput');
       if (txInput) txInput.value = state.txGrid;
       const pwrInput = document.getElementById('powerInput');
@@ -892,6 +1051,28 @@
           fillOpacity: 0.26,
           interactive: false
         }).addTo(mobileCoverageLayer);
+      }
+
+      // Draw From -> To great-circle link simultaneously over coverage rings when partner station is selected
+      if (meta.dataset.hasRx === '1' && meta.dataset.rxLat && meta.dataset.rxLon) {
+        const rxLat = Number(meta.dataset.rxLat);
+        const rxLon = Number(meta.dataset.rxLon);
+        if (!Number.isNaN(rxLat) && !Number.isNaN(rxLon)) {
+          const linkSNR = Number(meta.dataset.rxSnr);
+          const linkTier = Number.isNaN(linkSNR) ? tier1 : classifySNRToTier(linkSNR);
+          const linkCol = TIER_COLORS[linkTier] || TIER_COLORS.good;
+          const linkTip = `<strong>${meta.dataset.callsign || 'TX'} → ${meta.dataset.rxCallsign || 'RX'}</strong> · ${meta.dataset.rxDist || '?'} km · Zone: <code>${meta.dataset.rxZone || '-'}</code> · S/N ${meta.dataset.rxSnr || '-'} dB · REL ${meta.dataset.rxRel || '-'}%`;
+          for (const lonShift of [0, 360]) {
+            L.polyline([[cov.lat, cov.lon + lonShift], [rxLat, rxLon + lonShift]], {
+              color: linkCol,
+              weight: 3.0,
+              dashArray: '8 5',
+              opacity: 0.95
+            })
+              .bindTooltip(linkTip)
+              .addTo(mobileCoverageLayer);
+          }
+        }
       }
 
       // Draggable Station Coverage Pin with heading vector & RF equipment hover tooltip
@@ -1099,6 +1280,7 @@
       const mobiles = data.mobiles || [];
       state.mobiles = mobiles;
       renderMobileStationList();
+      populateSimStationSelects();
       populateVoacapStationSelects();
       if (!isChecked('layerMobiles')) return;
       for (const m of mobiles) {
@@ -1681,6 +1863,7 @@
     }
     if (ev.detail && ev.detail.target && ev.detail.target.id === 'dockMobileBody') {
       renderMobileStationList();
+      populateSimStationSelects();
       renderMobileCoverageFromMeta();
       if (state.pendingFocusFreq) {
         state.pendingFocusFreq = false;

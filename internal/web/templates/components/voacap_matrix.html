@@ -23,6 +23,7 @@
     {{if gt .AntennaHeightM 0.0}}<input type="hidden" name="antenna_height_m" value="{{printf "%.1f" .AntennaHeightM}}" />{{end}}
     {{if gt .AttenuationDB 0.0}}<input type="hidden" name="attenuation_db" value="{{printf "%.1f" .AttenuationDB}}" />{{end}}
     <select id="voacapTxStationSel" onchange="window.hfPulseSelect24hEndpoint && window.hfPulseSelect24hEndpoint('qth', this.value)" aria-label="TX Station" title="TX Station"></select>
+    <button type="button" class="badge" style="cursor:pointer;background:#0ea5e9;color:#04101d;font-weight:700;border:none;padding:3px 7px;" onclick="window.hfPulseSwapSimStations && window.hfPulseSwapSimStations()">⇄</button>
     <select id="voacapRxStationSel" onchange="window.hfPulseSelect24hEndpoint && window.hfPulseSelect24hEndpoint('dx', this.value)" aria-label="RX Station" title="RX Station"></select>
     <select name="tz" onchange="this.form.requestSubmit()" aria-label="Time Zone">
       <option value="utc"{{if ne .TZ "jst"}} selected{{end}}>UTC (00Z–23Z)</option>
