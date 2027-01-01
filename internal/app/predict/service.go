@@ -162,9 +162,40 @@ func (s *Service) ConcentricZones(ctx context.Context, txGrid, band string, powe
 	return zones, meta, nil
 }
 
+// MobileCoverage evaluates omnidirectional HF coverage footprint and distance-range optimal
+// bands from an arbitrary map point using the mobile station's frequency, power, antenna,
+// antenna height, attenuation, and HF-IP channel bandwidth.
+func (s *Service) MobileCoverage(ctx context.Context, req domain.MobileCoverageRequest) (domain.MobileCoverageResult, domain.ResponseMeta, error) {
+	now := time.Now().UTC()
+	sw, meta := s.currentSpaceWeatherAndMeta(ctx, now)
+	res, err := domain.EvaluateMobileCoverage(req, sw, s.predictor.ModelVersion(), now)
+	if err != nil {
+		return domain.MobileCoverageResult{}, meta, err
+	}
+	return res, meta, nil
+}
+
+// StationPairAdvisor evaluates bidirectional propagation (From->To and To->From) and
+// computes Power & Antenna What-If comparison tables for selecting optimal HF/HF-IP equipment.
+func (s *Service) StationPairAdvisor(ctx context.Context, from, to domain.MobileStation) (domain.StationPairAdvisorResult, domain.ResponseMeta, error) {
+	now := time.Now().UTC()
+	sw, meta := s.currentSpaceWeatherAndMeta(ctx, now)
+	res, err := domain.EvaluateStationPairAdvisor(from, to, sw, s.predictor.ModelVersion(), now)
+	if err != nil {
+		return domain.StationPairAdvisorResult{}, meta, err
+	}
+	return res, meta, nil
+}
+
 // SolarHistoryAndForecast returns historical SSN/SFI observations (facts, merged with
 // the bundled Solar Cycle 24-25 baseline when DB history is sparse) and time-series forecast (model).
 func (s *Service) SolarHistoryAndForecast(ctx context.Context, historyDays, forecastDays int) (domain.SolarSeriesResult, domain.ResponseMeta, error) {
+	return s.SolarHistoryAndForecastWithAlgo(ctx, historyDays, forecastDays, domain.SolarAlgoHoltBartels)
+}
+
+// SolarHistoryAndForecastWithAlgo returns historical SSN/SFI observations and a forecast generated
+// by the requested algorithm (holt-bartels27, ridge-ml, knn-analog, solar-cycle-harmonic, ensemble-ml).
+func (s *Service) SolarHistoryAndForecastWithAlgo(ctx context.Context, historyDays, forecastDays int, algo string) (domain.SolarSeriesResult, domain.ResponseMeta, error) {
 	now := time.Now().UTC()
 	var since time.Time
 	if historyDays > 0 {
@@ -195,7 +226,7 @@ func (s *Service) SolarHistoryAndForecast(ctx context.Context, historyDays, fore
 	for _, v := range byDate {
 		merged = append(merged, v)
 	}
-	res := domain.ForecastSolarSeries(merged, forecastDays)
+	res := domain.ForecastSolarSeriesWithAlgo(merged, forecastDays, algo)
 	return res, meta, nil
 }
 
@@ -236,10 +267,11 @@ func (s *Service) currentSpaceWeatherAndMeta(ctx context.Context, now time.Time)
 }
 
 func buildCacheKey(req domain.PredictionRequest, sw domain.SpaceWeather) string {
-	return fmt.Sprintf("%s|%s|%.2f|%.2f|%.2f|%.2f|%s|%.0f|%s|%.0f|%.1f|%v",
+	return fmt.Sprintf("%s|%s|%.2f|%.2f|%.2f|%.2f|%s|%.0f|%s|%.1f|%.1f|%.0f|%.1f|%.0f|%.1f|%v",
 		req.TXGrid, req.RXGrid, req.TXLat, req.TXLon, req.RXLat, req.RXLon,
 		req.Time.UTC().Truncate(predictKeyTimeResolution).Format(time.RFC3339),
-		req.PowerW, req.Antenna, sw.SFI, sw.KIndex, sw.Stale,
+		req.PowerW, req.Antenna, req.AntennaHeightM, req.AttenuationDB, req.BandwidthHz, req.TargetFreqKHz,
+		sw.SFI, sw.KIndex, sw.Stale,
 	)
 }
 

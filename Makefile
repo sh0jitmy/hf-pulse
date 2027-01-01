@@ -87,6 +87,10 @@ run: build
 	@echo "==> Starting local standalone servers..."
 	@bash scripts/run_local.sh
 
+dev:
+	@echo "==> Starting hf-pulse dev server with live HTML/CSS/JS reload & Go auto-rebuild..."
+	@python3 scripts/dev_watch.py
+
 sqlite-e2e: build
 	@echo "==> Running Standalone SQLite E2E tests..."
 	@bash scripts/sqlite_e2e.sh

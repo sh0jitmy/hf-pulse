@@ -286,16 +286,19 @@ func (n *Node) Normalize(now time.Time) error {
 
 // PredictionRequest specifies inputs for HF propagation prediction (FR-PRED-01).
 type PredictionRequest struct {
-	TXGrid      string    `json:"tx_grid,omitempty"`
-	TXLat       float64   `json:"tx_lat,omitempty"`
-	TXLon       float64   `json:"tx_lon,omitempty"`
-	RXGrid      string    `json:"rx_grid,omitempty"`
-	RXLat       float64   `json:"rx_lat,omitempty"`
-	RXLon       float64   `json:"rx_lon,omitempty"`
-	Time        time.Time `json:"time"`
-	PowerW      float64   `json:"power_w"`
-	Antenna     string    `json:"antenna"`
-	BandwidthHz float64   `json:"bandwidth_hz,omitempty"`
+	TXGrid         string    `json:"tx_grid,omitempty"`
+	TXLat          float64   `json:"tx_lat,omitempty"`
+	TXLon          float64   `json:"tx_lon,omitempty"`
+	RXGrid         string    `json:"rx_grid,omitempty"`
+	RXLat          float64   `json:"rx_lat,omitempty"`
+	RXLon          float64   `json:"rx_lon,omitempty"`
+	Time           time.Time `json:"time"`
+	PowerW         float64   `json:"power_w"`
+	Antenna        string    `json:"antenna"`
+	AntennaHeightM float64   `json:"antenna_height_m,omitempty"`
+	AttenuationDB  float64   `json:"attenuation_db,omitempty"`
+	BandwidthHz    float64   `json:"bandwidth_hz,omitempty"`
+	TargetFreqKHz  float64   `json:"target_freq_khz,omitempty"`
 }
 
 // BandPrediction holds per-band propagation estimates including RF power/field strength metrics.
@@ -309,25 +312,68 @@ type BandPrediction struct {
 	NoiseFloorDBm      float64 `json:"noise_floor_dbm"`
 	SMeter             string  `json:"s_meter"`
 	Confidence         float64 `json:"confidence"`
+	ReliabilityPct     int     `json:"reliability_pct"`
+	EstThroughputKbps  float64 `json:"est_throughput_kbps,omitempty"`
+	HeightGainDB       float64 `json:"height_gain_db,omitempty"`
 	MUF                float64 `json:"muf"`
 	LUF                float64 `json:"luf"`
 	MultipathDelayMS   float64 `json:"multipath_delay_ms"`
 	Open               bool    `json:"open"`
 }
 
+// BandRecommendation highlights the optimal HF band for the requested link and equipment.
+type BandRecommendation struct {
+	Band              string  `json:"band"`
+	FreqMHz           float64 `json:"freq_mhz"`
+	ReliabilityPct    int     `json:"reliability_pct"`
+	SNR               float64 `json:"snr"`
+	CNdB              float64 `json:"cn_db"`
+	SMeter            string  `json:"s_meter"`
+	EstThroughputKbps float64 `json:"est_throughput_kbps,omitempty"`
+	Reason            string  `json:"reason"`
+}
+
 // PredictionResult is the model output returned separately from factual observations (FR-STATUS-02).
 type PredictionResult struct {
-	SourceType   SourceType       `json:"source_type"`
-	ModelVersion string           `json:"model_version"`
-	TXGrid       string           `json:"tx_grid"`
-	RXGrid       string           `json:"rx_grid"`
-	DistanceKM   float64          `json:"distance_km"`
-	BearingDeg   float64          `json:"bearing_deg"`
-	MUF          float64          `json:"muf"`
-	LUF          float64          `json:"luf"`
-	Bands        []BandPrediction `json:"bands"`
-	SpaceWeather SpaceWeather     `json:"space_weather"`
-	GeneratedAt  time.Time        `json:"generated_at"`
+	SourceType     SourceType          `json:"source_type"`
+	ModelVersion   string              `json:"model_version"`
+	TXGrid         string              `json:"tx_grid"`
+	RXGrid         string              `json:"rx_grid"`
+	DistanceKM     float64             `json:"distance_km"`
+	BearingDeg     float64             `json:"bearing_deg"`
+	BandwidthHz    float64             `json:"bandwidth_hz"`
+	AntennaHeightM float64             `json:"antenna_height_m"`
+	AttenuationDB  float64             `json:"attenuation_db"`
+	MUF            float64             `json:"muf"`
+	LUF            float64             `json:"luf"`
+	OptimalBand    *BandRecommendation `json:"optimal_band,omitempty"`
+	CustomFreqEval *BandPrediction     `json:"custom_freq_eval,omitempty"`
+	Bands          []BandPrediction    `json:"bands"`
+	SpaceWeather   SpaceWeather        `json:"space_weather"`
+	GeneratedAt    time.Time           `json:"generated_at"`
+}
+
+// MobileStation represents a mobile or portable HF station with configurable RF equipment.
+type MobileStation struct {
+	ID             string    `json:"id"`
+	Callsign       string    `json:"callsign"`
+	Name           string    `json:"name"`
+	VehicleType    string    `json:"vehicle_type"` // vehicle, maritime, portable, aero
+	Grid           string    `json:"grid"`
+	Lat            float64   `json:"lat"`
+	Lon            float64   `json:"lon"`
+	TargetGrid     string    `json:"target_grid"`
+	FreqKHz        float64   `json:"freq_khz"`
+	PowerW         float64   `json:"power_w"`
+	Antenna        string    `json:"antenna"`
+	AntennaHeightM float64   `json:"antenna_height_m"`
+	AttenuationDB  float64   `json:"attenuation_db"`
+	Mode           string    `json:"mode"`
+	BandwidthHz    float64   `json:"bandwidth_hz"`
+	HeadingDeg     float64   `json:"heading_deg,omitempty"`
+	SpeedKmh       float64   `json:"speed_kmh,omitempty"`
+	Locked         bool      `json:"locked,omitempty"`
+	UpdatedAt      time.Time `json:"updated_at"`
 }
 
 // ResponseMeta is the mandatory metadata block included in all API responses.

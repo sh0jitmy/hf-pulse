@@ -1,0 +1,244 @@
+<div class="websdr-grid"
+     id="mobileCoverageMeta"
+     data-lat="{{if .Coverage}}{{printf "%.4f" .Coverage.Lat}}{{else}}{{printf "%.4f" .Lat}}{{end}}"
+     data-lon="{{if .Coverage}}{{printf "%.4f" .Coverage.Lon}}{{else}}{{printf "%.4f" .Lon}}{{end}}"
+     data-grid="{{if .Coverage}}{{.Coverage.Grid}}{{else}}{{.Grid}}{{end}}"
+     data-callsign="{{.Callsign}}"
+     data-freq-khz="{{printf "%.1f" .FreqKHz}}"
+     data-power-w="{{printf "%.0f" .PowerW}}"
+     data-antenna="{{.Antenna}}"
+     data-height-m="{{printf "%.1f" .AntennaHeightM}}"
+     data-atten-db="{{printf "%.1f" .AttenuationDB}}"
+     data-heading-deg="{{printf "%.0f" .HeadingDeg}}"
+     data-speed-kmh="{{printf "%.1f" .SpeedKmh}}"
+     data-mode="{{.Mode}}"
+     data-has-rx="{{if .HasRX}}1{{else}}0{{end}}"
+     data-rx-callsign="{{.RXCallsign}}"
+     data-rx-lat="{{if .HasRX}}{{printf "%.4f" .RXLat}}{{end}}"
+     data-rx-lon="{{if .HasRX}}{{printf "%.4f" .RXLon}}{{end}}"
+     data-rx-zone="{{if .Advisor}}{{.Advisor.Forward.TargetZone}}{{end}}"
+     data-rx-snr="{{if .Advisor}}{{printf "%.1f" .Advisor.Forward.SNR}}{{end}}"
+     data-rx-rel="{{if .Advisor}}{{.Advisor.Forward.ReliabilityPct}}{{end}}"
+     data-rx-dist="{{if .Advisor}}{{printf "%.0f" .Advisor.DistanceKM}}{{end}}">
+  <div>
+    <div class="voacap-meta" style="margin-bottom:6px;flex-wrap:wrap;gap:6px;">
+      <span><strong>{{t .Lang "mobile_sim_title"}}</strong></span>
+      <span style="display:flex;gap:4px;align-items:center;flex-wrap:wrap;">
+        <select id="simFromStationSel" onchange="window.hfPulseSelectSimStation && window.hfPulseSelectSimStation('from', this.value)" aria-label="TX Station"></select>
+        <button type="button" class="badge" style="cursor:pointer;background:#0ea5e9;color:#04101d;font-weight:700;border:none;padding:3px 8px;" onclick="window.hfPulseSwapSimStations && window.hfPulseSwapSimStations()">{{t .Lang "mobile_swap_dir"}}</button>
+        <select id="simToStationSel" onchange="window.hfPulseSelectSimStation && window.hfPulseSelectSimStation('to', this.value)" aria-label="RX Partner Station"></select>
+      </span>
+    </div>
+    <form class="inline-form" id="mobileSimForm"
+          style="display:grid;grid-template-columns:repeat(auto-fit,minmax(105px,1fr));gap:6px;margin-bottom:6px;"
+          hx-get="/ui/components/mobile-sim"
+          hx-target="#dockMobileBody"
+          hx-swap="innerHTML">
+      <input type="hidden" id="mobRxCallInput" name="rx_callsign" value="{{.RXCallsign}}" />
+      <input type="hidden" id="mobRxLatInput" name="rx_lat" value="{{if .HasRX}}{{printf "%.4f" .RXLat}}{{end}}" />
+      <input type="hidden" id="mobRxLonInput" name="rx_lon" value="{{if .HasRX}}{{printf "%.4f" .RXLon}}{{end}}" />
+      <input type="hidden" id="mobRxPowerInput" name="rx_power_w" value="{{printf "%.0f" .RXPowerW}}" />
+      <input type="hidden" id="mobRxAntInput" name="rx_antenna" value="{{.RXAntenna}}" />
+      <input type="hidden" id="mobRxHeightInput" name="rx_height_m" value="{{printf "%.1f" .RXHeightM}}" />
+      <input type="hidden" id="mobRxAttenInput" name="rx_atten_db" value="{{printf "%.1f" .RXAttenDB}}" />
+
+      <label class="field-label" style="flex-direction:column;align-items:flex-start;">
+        <span>{{t .Lang "mobile_callsign"}}</span>
+        <input name="callsign" value="{{.Callsign}}" size="10" style="width:100%;" />
+      </label>
+      <label class="field-label" style="flex-direction:column;align-items:flex-start;">
+        <span>Lat (°)</span>
+        <input id="mobLatInput" name="lat" type="number" step="any" min="-85" max="85" value="{{if .Coverage}}{{printf "%.4f" .Coverage.Lat}}{{else}}{{printf "%.4f" .Lat}}{{end}}" style="width:100%;" />
+      </label>
+      <label class="field-label" style="flex-direction:column;align-items:flex-start;">
+        <span>Lon (°)</span>
+        <input id="mobLonInput" name="lon" type="number" step="any" min="-180" max="180" value="{{if .Coverage}}{{printf "%.4f" .Coverage.Lon}}{{else}}{{printf "%.4f" .Lon}}{{end}}" style="width:100%;" />
+      </label>
+      <label class="field-label" style="flex-direction:column;align-items:flex-start;">
+        <span>{{t .Lang "mobile_freq_khz"}}</span>
+        <input id="mobFreqInput" name="freq_khz" type="number" step="any" min="1500" max="30000" value="{{printf "%.1f" .FreqKHz}}" style="width:100%;" />
+      </label>
+      <label class="field-label" style="flex-direction:column;align-items:flex-start;">
+        <span>{{t .Lang "mobile_power_w"}}</span>
+        <input id="mobPowerInput" name="power_w" type="number" step="any" min="1" max="1500" value="{{printf "%.0f" .PowerW}}" style="width:100%;" />
+      </label>
+      <label class="field-label" style="flex-direction:column;align-items:flex-start;">
+        <span>{{t .Lang "mobile_antenna"}}</span>
+        <select id="mobAntSelect" name="antenna" style="width:100%;">
+          <option value="whip"{{if eq .Antenna "whip"}} selected{{end}}>Whip (Mobile)</option>
+          <option value="vertical"{{if eq .Antenna "vertical"}} selected{{end}}>Vertical</option>
+          <option value="dipole"{{if eq .Antenna "dipole"}} selected{{end}}>Dipole</option>
+          <option value="inverted_v"{{if eq .Antenna "inverted_v"}} selected{{end}}>Inverted-V</option>
+          <option value="efhw"{{if eq .Antenna "efhw"}} selected{{end}}>EFHW</option>
+          <option value="loop"{{if eq .Antenna "loop"}} selected{{end}}>Mag Loop</option>
+          <option value="yagi"{{if eq .Antenna "yagi"}} selected{{end}}>Yagi</option>
+        </select>
+      </label>
+      <label class="field-label" style="flex-direction:column;align-items:flex-start;">
+        <span>{{t .Lang "mobile_height_m"}}</span>
+        <input name="antenna_height_m" type="number" step="any" min="0.5" max="60" value="{{printf "%.1f" .AntennaHeightM}}" style="width:100%;" />
+      </label>
+      <label class="field-label" style="flex-direction:column;align-items:flex-start;">
+        <span>{{t .Lang "mobile_atten_db"}}</span>
+        <input name="attenuation_db" type="number" step="any" min="0" max="40" value="{{printf "%.1f" .AttenuationDB}}" style="width:100%;" />
+      </label>
+      <label class="field-label" style="flex-direction:column;align-items:flex-start;">
+        <span>{{t .Lang "mobile_heading_deg"}}</span>
+        <input name="heading_deg" type="number" step="any" min="0" max="359" value="{{printf "%.0f" .HeadingDeg}}" style="width:100%;" />
+      </label>
+      <label class="field-label" style="flex-direction:column;align-items:flex-start;">
+        <span>{{t .Lang "mobile_speed_kmh"}}</span>
+        <input name="speed_kmh" type="number" step="any" min="0" max="1200" value="{{printf "%.1f" .SpeedKmh}}" style="width:100%;" title="0 = Fixed Station, >0 = Mobile Station" />
+      </label>
+      <label class="field-label" style="flex-direction:column;align-items:flex-start;">
+        <span>{{t .Lang "mobile_bw_mode"}}</span>
+        <select name="mode" style="width:100%;">
+          <option value="HFIP6"{{if eq .Mode "HFIP6"}} selected{{end}}>HF-IP 6 kHz</option>
+          <option value="HFIP12"{{if eq .Mode "HFIP12"}} selected{{end}}>HF-IP 12 kHz</option>
+          <option value="HFIP24"{{if eq .Mode "HFIP24"}} selected{{end}}>HF-IP 24 kHz</option>
+          <option value="HFIP48"{{if eq .Mode "HFIP48"}} selected{{end}}>HF-IP 48 kHz</option>
+          <option value="SSB"{{if eq .Mode "SSB"}} selected{{end}}>SSB (2.4 kHz)</option>
+          <option value="CW"{{if eq .Mode "CW"}} selected{{end}}>CW (500 Hz)</option>
+          <option value="FT8"{{if eq .Mode "FT8"}} selected{{end}}>FT8 (2.5 kHz)</option>
+          <option value="AM"{{if eq .Mode "AM"}} selected{{end}}>AM (6.0 kHz)</option>
+        </select>
+      </label>
+      <div style="display:flex;align-items:flex-end;">
+        <button type="submit" class="primary" style="width:100%;">{{t .Lang "mobile_run_sim"}}</button>
+      </div>
+      <div style="display:flex;align-items:flex-end;">
+        <button type="button" style="width:100%;" onclick="window.hfPulseSaveMobile && window.hfPulseSaveMobile(this.form)">{{t .Lang "mobile_save_map"}}</button>
+      </div>
+    </form>
+
+    <div style="display:flex;gap:4px;flex-wrap:wrap;margin-bottom:6px;align-items:center;">
+      <span class="muted-note" style="font-size:11px;">Quick Freq:</span>
+      <button type="button" class="badge" style="cursor:pointer;" onclick="window.hfPulseSelectMobileFreq(3573)">80m</button>
+      <button type="button" class="badge" style="cursor:pointer;" onclick="window.hfPulseSelectMobileFreq(7074)">40m</button>
+      <button type="button" class="badge" style="cursor:pointer;" onclick="window.hfPulseSelectMobileFreq(10136)">30m</button>
+      <button type="button" class="badge" style="cursor:pointer;" onclick="window.hfPulseSelectMobileFreq(14100)">20m</button>
+      <button type="button" class="badge" style="cursor:pointer;" onclick="window.hfPulseSelectMobileFreq(18110)">17m</button>
+      <button type="button" class="badge" style="cursor:pointer;" onclick="window.hfPulseSelectMobileFreq(21150)">15m</button>
+      <button type="button" class="badge" style="cursor:pointer;" onclick="window.hfPulseSelectMobileFreq(28200)">10m</button>
+      <span id="mobileSaveStatus" class="muted-note" style="margin-left:6px;"></span>
+    </div>
+
+    {{if .ErrorMsg}}
+    <p class="badge bad">{{.ErrorMsg}}</p>
+    {{else if .Coverage}}
+    <div style="background:rgba(22,163,74,0.12);border:1px solid rgba(22,163,74,0.45);border-radius:8px;padding:7px 10px;margin-bottom:6px;font-size:12px;">
+      <strong style="color:#4ade80;">📡 {{t .Lang "mobile_coverage_summary"}} ({{.Callsign}} · {{.Coverage.Grid}} · {{printf "%.1f" .Coverage.FreqKHz}} kHz / {{.Coverage.Zones.Band}})</strong><br/>
+      <span>
+        {{t .Lang "cov_ground"}}: <strong>0–{{printf "%.0f" .Coverage.Zones.GroundWaveKM}} km</strong> ·
+        {{if .Coverage.Zones.NVISActive}}<strong>NVIS (Skip 0 km)</strong>{{else}}{{t .Lang "cov_skip"}}: <strong>{{printf "%.0f" .Coverage.Zones.GroundWaveKM}}–{{printf "%.0f" .Coverage.Zones.SkipZoneOuterKM}} km</strong>{{end}} ·
+        {{t .Lang "cov_1hop"}}: <strong>{{if gt .Coverage.Zones.OneHopOuterKM 0.0}}~{{printf "%.0f" .Coverage.Zones.OneHopOuterKM}} km{{else}}Closed{{end}}</strong> ·
+        {{t .Lang "cov_2hop"}}: <strong>{{if gt .Coverage.Zones.TwoHopOuterKM 0.0}}~{{printf "%.0f" .Coverage.Zones.TwoHopOuterKM}} km{{else}}-{{end}}</strong>
+        · BW {{printf "%.1f" (div1000 .Coverage.BandwidthHz)}} kHz
+      </span>
+    </div>
+
+    {{if .Advisor}}
+    <div style="background:rgba(56,189,248,0.10);border:1px solid rgba(56,189,248,0.4);border-radius:8px;padding:8px 10px;margin-bottom:6px;font-size:12px;">
+      <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:6px;margin-bottom:4px;">
+        <strong style="color:#38bdf8;">⇄ {{t .Lang "mobile_bidir_title"}} ({{printf "%.0f" .Advisor.DistanceKM}} km · Az {{printf "%.0f" .Advisor.BearingDeg}}°)</strong>
+        {{if .Advisor.AsymmetricLink}}<span class="badge warn">⚠ {{t .Lang "mobile_asym_warn"}}</span>{{end}}
+      </div>
+      <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;font-size:11px;margin-bottom:6px;">
+        <div style="background:#081528;border:1px solid rgba(82,160,235,0.25);border-radius:6px;padding:6px 8px;">
+          <div><strong>→ {{.Advisor.Forward.FromCallsign}} → {{.Advisor.Forward.ToCallsign}}</strong> ({{printf "%.0f" .Advisor.Forward.PowerW}}W {{.Advisor.Forward.Antenna}})</div>
+          <div>Best: <strong>{{.Advisor.Forward.OptimalBand}}</strong> ({{printf "%.1f" .Advisor.Forward.OptimalFreqMHz}} MHz) · REL <strong>{{.Advisor.Forward.ReliabilityPct}}%</strong> · S/N <strong>{{printf "%.1f" .Advisor.Forward.SNR}} dB</strong> · <strong>{{.Advisor.Forward.SMeter}}</strong>{{if gt .Advisor.Forward.EstThroughputKbps 0.0}} · <strong>{{printf "%.1f" .Advisor.Forward.EstThroughputKbps}} kbps</strong>{{end}}</div>
+          <div class="muted-note">Zone: <code>{{.Advisor.Forward.TargetZone}}</code></div>
+        </div>
+        <div style="background:#081528;border:1px solid rgba(82,160,235,0.25);border-radius:6px;padding:6px 8px;">
+          <div><strong>← {{.Advisor.Reverse.FromCallsign}} → {{.Advisor.Reverse.ToCallsign}}</strong> ({{printf "%.0f" .Advisor.Reverse.PowerW}}W {{.Advisor.Reverse.Antenna}})</div>
+          <div>Best: <strong>{{.Advisor.Reverse.OptimalBand}}</strong> ({{printf "%.1f" .Advisor.Reverse.OptimalFreqMHz}} MHz) · REL <strong>{{.Advisor.Reverse.ReliabilityPct}}%</strong> · S/N <strong>{{printf "%.1f" .Advisor.Reverse.SNR}} dB</strong> · <strong>{{.Advisor.Reverse.SMeter}}</strong>{{if gt .Advisor.Reverse.EstThroughputKbps 0.0}} · <strong>{{printf "%.1f" .Advisor.Reverse.EstThroughputKbps}} kbps</strong>{{end}}</div>
+          <div class="muted-note">Zone: <code>{{.Advisor.Reverse.TargetZone}}</code></div>
+        </div>
+      </div>
+
+      <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;font-size:11px;">
+        <div>
+          <div class="muted-note" style="margin-bottom:3px;">{{t .Lang "mobile_power_advisor"}}</div>
+          <div style="display:flex;gap:4px;flex-wrap:wrap;">
+            {{range .Advisor.PowerOptions}}
+            <button type="button" onclick="window.hfPulseApplySimPower && window.hfPulseApplySimPower({{.Value}})"
+                    style="cursor:pointer;padding:3px 6px;border-radius:4px;font-size:11px;border:1px solid {{if .Recommended}}#16a34a{{else if .Usable}}#65a30d{{else}}#475569{{end}};background:{{if .Recommended}}rgba(22,163,74,0.25){{else}}#0a192e{{end}};color:#e6f1ff;">
+              <strong>{{.Label}}</strong>{{if .Recommended}} ★{{end}} {{.ReliabilityPct}}% ({{printf "%.0f" .SNR}}dB)
+            </button>
+            {{end}}
+          </div>
+        </div>
+        <div>
+          <div class="muted-note" style="margin-bottom:3px;">{{t .Lang "mobile_antenna_advisor"}}</div>
+          <div style="display:flex;gap:4px;flex-wrap:wrap;">
+            {{range .Advisor.AntennaOptions}}
+            <button type="button" onclick="window.hfPulseApplySimAntenna && window.hfPulseApplySimAntenna('{{.Value}}')"
+                    style="cursor:pointer;padding:3px 6px;border-radius:4px;font-size:11px;border:1px solid {{if .Recommended}}#16a34a{{else if .Usable}}#65a30d{{else}}#475569{{end}};background:{{if .Recommended}}rgba(22,163,74,0.25){{else}}#0a192e{{end}};color:#e6f1ff;">
+              <strong>{{.Label}}</strong>{{if .Recommended}} ★{{end}} {{.ReliabilityPct}}% ({{printf "%.0f" .SNR}}dB)
+            </button>
+            {{end}}
+          </div>
+        </div>
+      </div>
+    </div>
+    {{else}}
+    <div class="section-title" style="margin-top:0;">★ {{t .Lang "mobile_range_optimal"}}</div>
+    <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:6px;">
+      {{range .Coverage.RangeRecommendations}}
+      <button type="button"
+              onclick="window.hfPulseSelectMobileFreq && window.hfPulseSelectMobileFreq({{printf "%.1f" (mul1000 .FreqMHz)}})"
+              style="text-align:left;background:#0a192e;border:1px solid rgba(56,189,248,0.35);border-radius:6px;padding:6px 8px;color:#e6f1ff;cursor:pointer;font-size:11px;">
+        <div class="muted-note">{{.RangeLabel}}</div>
+        <div><strong style="color:#38bdf8;font-size:13px;">{{.Band}}</strong> ({{printf "%.1f" .FreqMHz}} MHz) · <strong>{{.ReliabilityPct}}%</strong></div>
+        <div class="muted-note">S/N {{printf "%.1f" .SNR}} dB · {{.SMeter}}{{if gt .EstThroughputKbps 0.0}} · {{printf "%.1f" .EstThroughputKbps}} kbps{{end}}</div>
+      </button>
+      {{end}}
+    </div>
+    {{end}}
+    {{end}}
+  </div>
+
+  <div>
+    <div class="section-title" style="margin-top:0;">{{t .Lang "mobile_list_title"}}</div>
+    <div id="mobileStationList" style="margin-bottom:10px;">
+      <p class="muted-note">Loading stations...</p>
+    </div>
+
+    <div class="section-title" style="margin-top:0;">{{t .Lang "mobile_band_table_title"}}</div>
+    {{if .Coverage}}
+    <table class="band-table">
+      <thead>
+        <tr>
+          <th>{{t .Lang "col_band"}}</th>
+          <th>MHz</th>
+          <th>{{t .Lang "cov_ground"}}</th>
+          <th>{{t .Lang "cov_skip"}}</th>
+          <th>{{t .Lang "cov_1hop"}}</th>
+          <th>S/N</th>
+          <th>C/N</th>
+          <th>S-Meter</th>
+          <th>kbps</th>
+          <th>{{t .Lang "col_state"}}</th>
+        </tr>
+      </thead>
+      <tbody>
+      {{range .Coverage.BandCoverages}}
+        <tr onclick="window.hfPulseSelectMobileFreq && window.hfPulseSelectMobileFreq({{printf "%.1f" (mul1000 .FreqMHz)}})"
+            style="cursor:pointer;{{if eq .Band $.Coverage.Zones.Band}}background:rgba(56,189,248,0.18);{{end}}">
+          <td><strong>{{.Band}}</strong>{{if eq .Band $.Coverage.Zones.Band}} ◀{{end}}</td>
+          <td>{{printf "%.1f" .FreqMHz}}</td>
+          <td>{{printf "%.0f" .GroundWaveKM}}km</td>
+          <td>{{if .NVISActive}}<span class="badge good">NVIS</span>{{else}}{{printf "%.0f" .SkipZoneOuterKM}}km{{end}}</td>
+          <td>{{if gt .OneHopOuterKM 0.0}}{{printf "%.0f" .OneHopOuterKM}}km{{else}}-{{end}}</td>
+          <td>{{printf "%.1f" .SNR}}</td>
+          <td>{{printf "%.1f" .CNdB}}</td>
+          <td>{{.SMeter}}</td>
+          <td>{{if gt .EstThroughputKbps 0.0}}{{printf "%.1f" .EstThroughputKbps}}{{else}}-{{end}}</td>
+          <td><span class="badge {{if .Open}}good{{else}}warn{{end}}">{{if .Open}}OPEN{{else}}CLOSED{{end}}</span></td>
+        </tr>
+      {{end}}
+      </tbody>
+    </table>
+    {{end}}
+  </div>
+</div>

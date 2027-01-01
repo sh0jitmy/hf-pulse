@@ -161,7 +161,8 @@ def verify_frontend():
             '/static/vendor/leaflet/leaflet.min.js',
             '/static/js/htmx.min.js',
             '/static/js/radar_map.js',
-            'hx-get="/ui/components/voacap-matrix"',
+            'hx-get="/ui/components/mobile-sim?',
+            'hx-get="/ui/components/voacap-matrix?',
             'hx-get="/ui/components/band-strip?window=15m"',
             'id="degradedBanner"',
             'id="detailDrawer"',
@@ -273,6 +274,20 @@ def verify_frontend():
 
     check("Frontend i18n (English / Japanese)", "HTTP GET + HTMX", "GET /?lang=ja, /ui/components/solar-history?lang=ja",
           "Localized Japanese UI labels across SSR page and HTMX partials", check_i18n_japanese)
+
+    def check_mobile_hfip_and_ml_solar():
+        mobs = json.loads(http_get(f"{WEB_URL}/v1/mobiles"))
+        assert mobs.get("count", 0) >= 2
+        cov = json.loads(http_get(f"{WEB_URL}/v1/predict/coverage?lat=35.65&lon=139.75&freq_khz=7074&power_w=50&antenna=whip&antenna_height_m=2.5&attenuation_db=3.0&mode=HFIP48"))
+        assert len(cov.get("coverage", {}).get("range_recommendations", [])) == 3
+        sim = http_get(f"{WEB_URL}/ui/components/mobile-sim?callsign=JA1MOB/M&lat=35.65&lon=139.75&freq_khz=7074&power_w=50&antenna=whip&antenna_height_m=2.5&attenuation_db=3.0&mode=HFIP48")
+        assert "Coverage Footprint" in sim and "48.0 kHz" in sim
+        ml = http_get(f"{WEB_URL}/ui/components/solar-history?days=4015&forecast_days=60&algo=ensemble-ml")
+        assert "ensemble-ml-v1" in ml and "Backtest MAE" in ml
+        return "Mobile coverage footprint API, arbitrary-point HF-IP 6-48kHz simulator & SSN Ensemble ML verified"
+
+    check("Mobile Simulator, HF-IP & SSN ML", "HTTP GET + HTMX", "GET /v1/mobiles, /ui/components/mobile-sim, ?algo=ensemble-ml",
+          "Mobile station simulation with height/attenuation, HF-IP 48kHz, optimal band, and SSN ML backtest", check_mobile_hfip_and_ml_solar)
 
     return results
 

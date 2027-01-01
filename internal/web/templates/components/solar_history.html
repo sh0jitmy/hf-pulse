@@ -2,17 +2,31 @@
   <div>
     <div class="voacap-meta">
       <span><strong>{{t .Lang "solar_title"}}</strong></span>
+      <form class="inline-form"
+            hx-get="/ui/components/solar-history"
+            hx-target="#dockSolarBody"
+            hx-swap="innerHTML">
+        <input type="hidden" name="days" value="{{.Days}}" />
+        <input type="hidden" name="forecast_days" value="{{.ForecastCount}}" />
+        <label class="muted-note" style="font-size:11px;">{{t .Lang "solar_algo_label"}}
+          <select name="algo" onchange="this.form.requestSubmit()" aria-label="SSN Forecast Algorithm">
+            {{range .AvailableAlgos}}
+            <option value="{{.ID}}"{{if eq .ID $.Algo}} selected{{end}}>{{.Name}}</option>
+            {{end}}
+          </select>
+        </label>
+      </form>
       <span class="window-pills" style="margin:0;">
-        <button type="button" class="{{if eq .Days 90}}active{{end}}" hx-get="/ui/components/solar-history?days=90&forecast_days=30" hx-target="#dockSolarBody" hx-swap="innerHTML">{{t .Lang "range_90d"}}</button>
-        <button type="button" class="{{if eq .Days 365}}active{{end}}" hx-get="/ui/components/solar-history?days=365&forecast_days=30" hx-target="#dockSolarBody" hx-swap="innerHTML">{{t .Lang "range_1y"}}</button>
-        <button type="button" class="{{if eq .Days 1095}}active{{end}}" hx-get="/ui/components/solar-history?days=1095&forecast_days=60" hx-target="#dockSolarBody" hx-swap="innerHTML">{{t .Lang "range_3y"}}</button>
-        <button type="button" class="{{if eq .Days 4015}}active{{end}}" hx-get="/ui/components/solar-history?days=4015&forecast_days=90" hx-target="#dockSolarBody" hx-swap="innerHTML">{{t .Lang "range_11y"}}</button>
-        <button type="button" class="{{if eq .Days 0}}active{{end}}" hx-get="/ui/components/solar-history?days=0&forecast_days=90" hx-target="#dockSolarBody" hx-swap="innerHTML">{{t .Lang "range_all"}}</button>
+        <button type="button" class="{{if eq .Days 90}}active{{end}}" hx-get="/ui/components/solar-history?days=90&forecast_days=30&algo={{.Algo}}" hx-target="#dockSolarBody" hx-swap="innerHTML">{{t .Lang "range_90d"}}</button>
+        <button type="button" class="{{if eq .Days 365}}active{{end}}" hx-get="/ui/components/solar-history?days=365&forecast_days=30&algo={{.Algo}}" hx-target="#dockSolarBody" hx-swap="innerHTML">{{t .Lang "range_1y"}}</button>
+        <button type="button" class="{{if eq .Days 1095}}active{{end}}" hx-get="/ui/components/solar-history?days=1095&forecast_days=60&algo={{.Algo}}" hx-target="#dockSolarBody" hx-swap="innerHTML">{{t .Lang "range_3y"}}</button>
+        <button type="button" class="{{if eq .Days 4015}}active{{end}}" hx-get="/ui/components/solar-history?days=4015&forecast_days=90&algo={{.Algo}}" hx-target="#dockSolarBody" hx-swap="innerHTML">{{t .Lang "range_11y"}}</button>
+        <button type="button" class="{{if eq .Days 0}}active{{end}}" hx-get="/ui/components/solar-history?days=0&forecast_days=90&algo={{.Algo}}" hx-target="#dockSolarBody" hx-swap="innerHTML">{{t .Lang "range_all"}}</button>
       </span>
     </div>
     <div class="voacap-meta" style="margin-bottom:4px;">
       <span>{{t .Lang "solar_history_lbl"}} <strong>{{.HistoryCount}}</strong> {{t .Lang "solar_pts"}} ({{.StartDate}} → {{.EndDate}}) · Min <strong>{{printf "%.0f" .MinSSN}}</strong> · Avg <strong>{{printf "%.0f" .AvgSSN}}</strong> · Peak <strong>{{printf "%.0f" .PeakSSN}}</strong></span>
-      <span>{{t .Lang "solar_model"}} <span class="badge model">{{.ModelVersion}}</span></span>
+      <span>{{t .Lang "solar_model"}} <span class="badge model">{{.ModelVersion}}</span>{{if gt .BacktestRMSE 0.0}} · Backtest MAE <strong>{{printf "%.1f" .BacktestMAE}}</strong> / RMSE <strong>{{printf "%.1f" .BacktestRMSE}}</strong>{{end}}</span>
     </div>
     {{if .ImportMsg}}
     <p class="badge good" style="margin:0 0 6px 0;">{{.ImportMsg}}</p>

@@ -2,15 +2,33 @@
 <p class="badge bad">{{.ErrorMsg}}</p>
 {{else if .Matrix}}
 <div class="voacap-meta">
-  <span><strong>{{.Matrix.TXGrid}} ↔ {{.Matrix.RXGrid}}</strong> · {{printf "%.0f" .Matrix.DistanceKM}} km · Az {{printf "%.0f" .Matrix.BearingDeg}}° · SFI <strong>{{printf "%.0f" .Matrix.SpaceWeather.SFI}}</strong> · Kp <strong>{{printf "%.1f" .Matrix.SpaceWeather.KIndex}}</strong></span>
+  <span>
+    <strong>{{if .TXLabel}}{{.TXLabel}} ({{.Matrix.TXGrid}}){{else}}{{.Matrix.TXGrid}}{{end}} ↔ {{if .RXLabel}}{{.RXLabel}} ({{.Matrix.RXGrid}}){{else}}{{.Matrix.RXGrid}}{{end}}</strong>
+    · {{printf "%.0f" .Matrix.DistanceKM}} km · Az {{printf "%.0f" .Matrix.BearingDeg}}°
+    · {{printf "%.0f" .PowerW}}W {{.Antenna}}{{if gt .AntennaHeightM 0.0}} ({{printf "%.1f" .AntennaHeightM}}m){{end}}{{if gt .AttenuationDB 0.0}} -{{printf "%.1f" .AttenuationDB}}dB{{end}}
+    · SFI <strong>{{printf "%.0f" .Matrix.SpaceWeather.SFI}}</strong> · Kp <strong>{{printf "%.1f" .Matrix.SpaceWeather.KIndex}}</strong>
+    {{if .Matrix.OptimalNow}} · <span class="badge good">★ {{t .Lang "optimal_now"}}: {{.Matrix.OptimalNow.Band}} ({{.Matrix.OptimalNow.ReliabilityPct}}%)</span>{{end}}
+    {{if .Matrix.BestBand24h}} · <span class="badge">{{t .Lang "best_24h"}}: {{.Matrix.BestBand24h}} @ {{printf "%02d" .Matrix.BestHour24h}}{{.TZSuffix}}</span>{{end}}
+  </span>
   <form class="inline-form"
         hx-get="/ui/components/voacap-matrix"
         hx-target="#dockVoacapBody"
         hx-swap="innerHTML">
     <input type="hidden" name="tx_grid" value="{{.Matrix.TXGrid}}" />
     <input type="hidden" name="rx_grid" value="{{.Matrix.RXGrid}}" />
+    {{if .TXLabel}}<input type="hidden" name="tx_label" value="{{.TXLabel}}" />{{end}}
+    {{if .RXLabel}}<input type="hidden" name="rx_label" value="{{.RXLabel}}" />{{end}}
     <input type="hidden" name="power_w" value="{{printf "%.0f" .PowerW}}" />
     <input type="hidden" name="antenna" value="{{.Antenna}}" />
+    {{if gt .AntennaHeightM 0.0}}<input type="hidden" name="antenna_height_m" value="{{printf "%.1f" .AntennaHeightM}}" />{{end}}
+    {{if gt .AttenuationDB 0.0}}<input type="hidden" name="attenuation_db" value="{{printf "%.1f" .AttenuationDB}}" />{{end}}
+    <select id="voacapTxStationSel" onchange="window.hfPulseSelect24hEndpoint && window.hfPulseSelect24hEndpoint('qth', this.value)" aria-label="TX Station" title="TX Station"></select>
+    <button type="button" class="badge" style="cursor:pointer;background:#0ea5e9;color:#04101d;font-weight:700;border:none;padding:3px 7px;" onclick="window.hfPulseSwapSimStations && window.hfPulseSwapSimStations()">⇄</button>
+    <select id="voacapRxStationSel" onchange="window.hfPulseSelect24hEndpoint && window.hfPulseSelect24hEndpoint('dx', this.value)" aria-label="RX Station" title="RX Station"></select>
+    <select name="tz" onchange="this.form.requestSubmit()" aria-label="Time Zone">
+      <option value="utc"{{if ne .TZ "jst"}} selected{{end}}>UTC (00Z–23Z)</option>
+      <option value="jst"{{if eq .TZ "jst"}} selected{{end}}>JST (00J–23J)</option>
+    </select>
     <select name="metric" onchange="this.form.requestSubmit()" aria-label="Display Metric">
       <option value="rel"{{if eq .Metric "rel"}} selected{{end}}>REL (%)</option>
       <option value="snr"{{if eq .Metric "snr"}} selected{{end}}>S/N (dB)</option>
@@ -23,6 +41,10 @@
       <option value="CW"{{if eq .Mode "CW"}} selected{{end}}>CW (500 Hz)</option>
       <option value="FT8"{{if eq .Mode "FT8"}} selected{{end}}>FT8 (2.5 kHz)</option>
       <option value="AM"{{if eq .Mode "AM"}} selected{{end}}>AM (6.0 kHz)</option>
+      <option value="HFIP6"{{if eq .Mode "HFIP6"}} selected{{end}}>HF-IP 6 kHz</option>
+      <option value="HFIP12"{{if eq .Mode "HFIP12"}} selected{{end}}>HF-IP 12 kHz</option>
+      <option value="HFIP24"{{if eq .Mode "HFIP24"}} selected{{end}}>HF-IP 24 kHz</option>
+      <option value="HFIP48"{{if eq .Mode "HFIP48"}} selected{{end}}>HF-IP 48 kHz</option>
     </select>
   </form>
   <span class="legend">
@@ -39,7 +61,7 @@
       <tr>
         <th class="band-col">{{t .Lang "band_mhz"}}</th>
         {{range .Hours}}
-        <th class="{{if eq . $.Matrix.CurrentHour}}now-col{{end}}">{{printf "%02d" .}}Z</th>
+        <th class="{{if eq . $.Matrix.CurrentHour}}now-col{{end}}">{{printf "%02d" .}}{{$.TZSuffix}}</th>
         {{end}}
       </tr>
     </thead>
@@ -49,7 +71,7 @@
         <td class="band-col"><strong>{{.Band}}</strong> <span class="muted-note">{{printf "%.1f" .FreqMHz}}</span></td>
         {{range .Cells}}
         <td class="vcell cell-{{.Tier}}{{if eq .HourUTC $.Matrix.CurrentHour}} now-col{{end}}"
-            title="{{.HourUTC}}:00 UTC — REL {{.ReliabilityPct}}% | S/N {{printf "%.1f" .SNR}} dB | C/N {{printf "%.1f" .CNdB}} dB | E {{printf "%.1f" .FieldStrengthDBuVm}} dBµV/m | {{.SMeter}} ({{printf "%.0f" .RxPowerDBm}} dBm)">
+            title="{{printf "%02d" .HourUTC}}:00 {{if eq $.TZ "jst"}}JST{{else}}UTC{{end}} — REL {{.ReliabilityPct}}% | S/N {{printf "%.1f" .SNR}} dB | C/N {{printf "%.1f" .CNdB}} dB | E {{printf "%.1f" .FieldStrengthDBuVm}} dBµV/m | {{.SMeter}} ({{printf "%.0f" .RxPowerDBm}} dBm)">
           {{if eq $.Metric "snr"}}{{printf "%.0f" .SNR}}{{else if eq $.Metric "cn"}}{{printf "%.0f" .CNdB}}{{else if eq $.Metric "field"}}{{printf "%.0f" .FieldStrengthDBuVm}}{{else if eq $.Metric "smeter"}}{{.SMeter}}{{else}}{{.ReliabilityPct}}{{end}}
         </td>
         {{end}}

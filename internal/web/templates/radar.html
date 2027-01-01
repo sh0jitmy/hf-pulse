@@ -4,23 +4,6 @@
     <div class="topbar-group">
       <span class="brand"><span class="brand-dot"></span>HF-PULSE</span>
 
-      <form class="inline-form" id="voacapQuickForm"
-            hx-get="/ui/components/voacap-matrix"
-            hx-target="#dockVoacapBody"
-            hx-swap="innerHTML">
-        <label class="field-label">QTH <input id="txGridInput" name="tx_grid" value="PM95" size="6" maxlength="6" /></label>
-        <span class="bidir-sep" title="HF propagation is bidirectional">↔</span>
-        <label class="field-label">DX <input id="rxGridInput" name="rx_grid" value="CM87" size="6" maxlength="6" /></label>
-        <input id="powerInput" name="power_w" type="number" value="100" min="1" max="1500" step="10" style="width:68px;" title="TX Power (W)" />
-        <select id="antennaInput" name="antenna" title="Antenna">
-          <option value="yagi" selected>Yagi</option>
-          <option value="dipole">Dipole</option>
-          <option value="vertical">Vertical</option>
-          <option value="efhw">EFHW</option>
-        </select>
-        <button type="submit" class="primary">{{t .Lang "predict_24h"}}</button>
-      </form>
-
       <form class="inline-form"
             hx-get="/ui/components/search"
             hx-target="#drawerContent"
@@ -89,6 +72,7 @@
       <label><input type="checkbox" id="layerTerminator" checked /> {{t .Lang "layer_terminator"}}</label>
       <label><input type="checkbox" id="layerGrid" checked /> {{t .Lang "layer_grid"}}</label>
       <label><input type="checkbox" id="layerNodes" checked /> {{t .Lang "layer_nodes"}}</label>
+      <label><input type="checkbox" id="layerMobiles" checked /> {{t .Lang "layer_mobiles"}}</label>
       <label><input type="checkbox" id="layerLocal" checked /> {{t .Lang "layer_local"}}</label>
       <div class="window-pills" id="windowBar">
         <button type="button" data-window="5m">5m</button>
@@ -104,6 +88,8 @@
       <span id="degradedDetail">last_spot_age_sec: {{.InitialLastSpotAge}}</span>
     </div>
 
+    <div id="cursorQualityHud" style="display:none;position:absolute;left:50%;bottom:12px;transform:translateX(-50%);z-index:500;background:rgba(7,17,32,0.92);border:1px solid rgba(82,160,235,0.45);border-radius:8px;padding:6px 12px;font-size:12px;color:#e6f1ff;pointer-events:none;white-space:nowrap;box-shadow:0 4px 16px rgba(0,0,0,0.45);"></div>
+
     <section class="drawer" id="detailDrawer" aria-label="Detail Drawer">
       <div class="drawer-header">
         <h3>{{t .Lang "inspector_title"}}</h3>
@@ -117,16 +103,26 @@
 
   <section class="workbench-dock" id="workbenchDock" aria-label="HF Propagation &amp; Band Activity Workbench">
     <div class="dock-tabs">
-      <button type="button" class="dock-tab active" data-tab="voacap">{{t .Lang "tab_voacap"}}</button>
+      <button type="button" class="dock-tab active" data-tab="mobile">{{t .Lang "tab_mobile"}}</button>
+      <button type="button" class="dock-tab" data-tab="voacap">{{t .Lang "tab_voacap"}}</button>
       <button type="button" class="dock-tab" data-tab="websdr">{{t .Lang "tab_websdr"}}</button>
       <button type="button" class="dock-tab" data-tab="solar">{{t .Lang "tab_solar"}}</button>
       <span class="dock-hint">{{t .Lang "dock_hint"}}</span>
       <button type="button" id="toggleDockBtn" class="dock-collapse">{{t .Lang "minimize_btn"}}</button>
     </div>
 
-    <div class="dock-panel active" id="dockVoacap">
+    <div class="dock-panel active" id="dockMobile">
+      <div id="dockMobileBody"
+           hx-get="/ui/components/mobile-sim?callsign=JA1MOB/M&lat=35.45&lon=139.35&freq_khz=7074&power_w=50&antenna=whip&antenna_height_m=2.5&attenuation_db=3.0&heading_deg=245&speed_kmh=60&mode=HFIP12&rx_callsign=JA6MAR/MM&rx_lat=32.75&rx_lon=129.87&rx_power_w=100&rx_antenna=vertical&rx_height_m=6.0&rx_atten_db=1.5"
+           hx-trigger="load"
+           hx-swap="innerHTML">
+        <p class="muted-note">{{t .Lang "loading_mobile"}}</p>
+      </div>
+    </div>
+
+    <div class="dock-panel" id="dockVoacap">
       <div id="dockVoacapBody"
-           hx-get="/ui/components/voacap-matrix?tx_grid=PM95&rx_grid=CM87&power_w=100&antenna=yagi&metric=rel&mode=SSB"
+           hx-get="/ui/components/voacap-matrix?tx_grid=PM95&rx_grid=PM52&tx_label=JA1MOB/M&rx_label=JA6MAR/MM&power_w=50&antenna=whip&antenna_height_m=2.5&attenuation_db=3.0&metric=rel&mode=HFIP12&tz=jst"
            hx-trigger="load"
            hx-swap="innerHTML">
         <p class="muted-note">{{t .Lang "loading_voacap"}}</p>

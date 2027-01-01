@@ -24,6 +24,38 @@
       freqMHz: 'Freq (MHz)',
       minimize: 'Minimize',
       expand: 'Expand',
+      openMobileSim: 'Open in Simulator',
+      mobileSaved: 'Saved mobile station to map:',
+      showCoverage: 'Show',
+      deleteBtn: 'Del',
+      noMobiles: 'No mobile stations saved yet. Right-click the map to place one.',
+      ctxPlaceMobile: '📡 Place Station Here (Coverage)',
+      ctxAddFixed: '➕ Add Fixed Station (0 km/h)',
+      ctxAddMobile: '🚗 Add Mobile Station (60 km/h)',
+      ctxSetDX: '🎯 Set as 24h Target (DX)',
+      ctxClearQTH: '❌ Clear QTH Pin',
+      ctxClearDX: '❌ Clear DX Pin',
+      ctxClearBoth: '❌ Clear QTH & DX Pins',
+      setAsQTH: 'From',
+      setAsDX: 'To',
+      clearQTHBtn: 'From ✓',
+      clearDXBtn: 'To ✓',
+      noPartnerOpt: 'Partner: None (Coverage Only)',
+      lockBtn: '🔓 Lock',
+      unlockBtn: '🔒 Locked',
+      lockedTag: '🔒 Locked',
+      fixedLabel: 'Fixed',
+      mobileLabel: 'Mobile',
+      tierStrong: 'Strong',
+      tierGood: 'Good',
+      tierMarginal: 'Marginal',
+      tierWeak: 'Weak',
+      tierClosed: 'Closed',
+      zoneGround: 'Ground Wave',
+      zoneSkip: 'Skip (Dead) Zone',
+      zone1Hop: '1-Hop Skywave',
+      zone2Hop: '2-Hop Skywave',
+      zoneOut: 'Out of Coverage',
       importedPrefix: 'Imported ',
       importedSuffix: ' JP HF broadcast station(s) into map.'
     },
@@ -36,11 +68,103 @@
       freqMHz: '周波数 (MHz)',
       minimize: '最小化',
       expand: '展開',
+      openMobileSim: 'シミュレーターで開く',
+      mobileSaved: '移動局を地図に保存しました:',
+      showCoverage: '覆域表示',
+      deleteBtn: '削除',
+      noMobiles: '登録された移動局がありません。地図上で右クリックして配置してください。',
+      ctxPlaceMobile: '📡 ここへ局を配置（覆域表示）',
+      ctxAddFixed: '➕ 固定局として追加 (0 km/h)',
+      ctxAddMobile: '🚗 移動局として追加 (60 km/h)',
+      ctxSetDX: '🎯 24h伝播の相手局に設定',
+      ctxClearQTH: '❌ QTH (自局) を解除',
+      ctxClearDX: '❌ DX (相手局) を解除',
+      ctxClearBoth: '❌ QTH / DX を両方解除',
+      setAsQTH: '送信局',
+      setAsDX: '相手局',
+      clearQTHBtn: '送信局 ✓',
+      clearDXBtn: '相手局 ✓',
+      noPartnerOpt: '相手局: なし (覆域のみ)',
+      lockBtn: '🔓 固定する',
+      unlockBtn: '🔒 固定中',
+      lockedTag: '🔒 位置固定',
+      fixedLabel: '固定',
+      mobileLabel: '移動',
+      tierStrong: '強',
+      tierGood: '良',
+      tierMarginal: 'やや弱',
+      tierWeak: '弱',
+      tierClosed: '不可',
+      zoneGround: '地表波',
+      zoneSkip: 'スキップ不感帯',
+      zone1Hop: '1ホップ電離層',
+      zone2Hop: '2ホップ電離層',
+      zoneOut: '覆域外',
       importedPrefix: '日本のHF放送局を ',
       importedSuffix: ' 件取り込み地図に反映しました。'
     }
   };
   const msg = I18N[lang] || I18N.en;
+
+  const TIER_COLORS = {
+    strong: '#16a34a',
+    good: '#65a30d',
+    marginal: '#d97706',
+    weak: '#9a3412',
+    closed: '#475569'
+  };
+
+  function tierLabel(tier) {
+    return tier === 'strong' ? msg.tierStrong
+      : tier === 'good' ? msg.tierGood
+      : tier === 'marginal' ? msg.tierMarginal
+      : tier === 'weak' ? msg.tierWeak
+      : msg.tierClosed;
+  }
+
+  function stepDownTier(tier) {
+    if (tier === 'strong') return 'good';
+    if (tier === 'good') return 'marginal';
+    if (tier === 'marginal') return 'weak';
+    return 'closed';
+  }
+
+  function classifySNRToTier(snrDB) {
+    if (snrDB >= 4) return 'strong';
+    if (snrDB >= -4) return 'good';
+    if (snrDB >= -12) return 'marginal';
+    if (snrDB >= -20) return 'weak';
+    return 'closed';
+  }
+
+  function formatSMeterJS(rxDBm) {
+    if (rxDBm >= -73) {
+      const over = Math.min(60, Math.round((rxDBm + 73) / 10) * 10);
+      return over <= 0 ? 'S9' : `S9+${over}`;
+    }
+    const unit = Math.max(0, 9 - Math.round((-73 - rxDBm) / 6));
+    return `S${unit}`;
+  }
+
+  function haversineKmAndBearing(lat1, lon1, lat2, lon2) {
+    const R = 6371.0;
+    const toRad = Math.PI / 180;
+    const p1 = lat1 * toRad;
+    const p2 = lat2 * toRad;
+    const dp = (lat2 - lat1) * toRad;
+    const dl = (lon2 - lon1) * toRad;
+    const a = Math.sin(dp / 2) * Math.sin(dp / 2) + Math.cos(p1) * Math.cos(p2) * Math.sin(dl / 2) * Math.sin(dl / 2);
+    const dist = 2 * R * Math.atan2(Math.sqrt(a), Math.sqrt(Math.max(0, 1 - a)));
+    const y = Math.sin(dl) * Math.cos(p2);
+    const x = Math.cos(p1) * Math.sin(p2) - Math.sin(p1) * Math.cos(p2) * Math.cos(dl);
+    const az = ((Math.atan2(y, x) * 180 / Math.PI) + 360) % 360;
+    return { dist, az };
+  }
+
+  function hideCursorQualityHud() {
+    const hud = document.getElementById('cursorQualityHud');
+    if (hud) hud.style.display = 'none';
+  }
 
   const state = {
     window: '15m',
@@ -48,10 +172,26 @@
     mode: '',
     theme: 'dark',
     txGrid: 'PM95',
-    rxGrid: 'CM87',
+    rxGrid: 'PM52',
+    txLat: 35.45,
+    txLon: 139.35,
+    rxLat: 32.75,
+    rxLon: 129.87,
+    txCallsign: 'JA1MOB/M',
+    rxCallsign: 'JA6MAR/MM',
+    txPowerW: 50,
+    txAntenna: 'whip',
+    txMode: 'HFIP12',
+    txHeightM: 2.5,
+    txAttenDB: 3.0,
+    showQTH: false,
+    showDX: false,
+    showQTHDX: false,
     paths: [],
     density: [],
     nodes: [],
+    mobiles: [],
+    activeCoverage: null,
     worldGeoJSON: null
   };
 
@@ -88,6 +228,8 @@
   const linkLayer = L.layerGroup().addTo(map);
   const localLayer = L.layerGroup().addTo(map);
   const nodeLayer = L.layerGroup().addTo(map);
+  const mobileLayer = L.layerGroup().addTo(map);
+  const mobileCoverageLayer = L.layerGroup().addTo(map);
   const qthDxLayer = L.layerGroup().addTo(map);
 
   function shiftGeoJSONCoords(coords, lonShift) {
@@ -238,31 +380,252 @@
     });
   }
 
-  function triggerVOACAPRefresh() {
-    const tx = document.getElementById('txGridInput');
-    const rx = document.getElementById('rxGridInput');
-    const pw = document.getElementById('powerInput');
-    const ant = document.getElementById('antennaInput');
-    if (tx) tx.value = state.txGrid;
-    if (rx) rx.value = state.rxGrid;
+  async function triggerVOACAPRefresh() {
+    const tzSel = document.querySelector('#dockVoacapBody select[name="tz"]');
+    const metricSel = document.querySelector('#dockVoacapBody select[name="metric"]');
+    const modeSel = document.querySelector('#dockVoacapBody select[name="mode"]');
+    const qs = new URLSearchParams({
+      tx_grid: state.txGrid,
+      rx_grid: state.rxGrid,
+      power_w: String(Math.round(state.txPowerW || 50)),
+      antenna: state.txAntenna || 'whip',
+      tz: tzSel ? tzSel.value : 'jst',
+      metric: metricSel ? metricSel.value : 'rel',
+      mode: modeSel ? modeSel.value : (state.txMode || 'HFIP12')
+    });
+    if (state.txCallsign) qs.set('tx_label', state.txCallsign);
+    if (state.rxCallsign) qs.set('rx_label', state.rxCallsign);
+    if (state.txHeightM > 0) qs.set('antenna_height_m', String(state.txHeightM));
+    if (state.txAttenDB > 0) qs.set('attenuation_db', String(state.txAttenDB));
+
+    const body = document.getElementById('dockVoacapBody');
+    if (!body) return;
+    try {
+      const res = await fetch(`/ui/components/voacap-matrix?${qs.toString()}`);
+      if (!res.ok) return;
+      body.innerHTML = await res.text();
+      if (window.htmx) window.htmx.process(body);
+      populateVoacapStationSelects();
+    } catch (_err) {
+      // Ignore transient errors
+    }
+  }
+
+  function buildSimQSFromStations(fromM, toM) {
+    const qs = new URLSearchParams({
+      callsign: fromM.callsign || 'JA1MOB/M',
+      lat: String(fromM.lat || 35.45),
+      lon: String(fromM.lon || 139.35),
+      freq_khz: String(fromM.freq_khz || 7074),
+      power_w: String(fromM.power_w || 50),
+      antenna: fromM.antenna || 'whip',
+      antenna_height_m: String(fromM.antenna_height_m || 2.5),
+      attenuation_db: String(fromM.attenuation_db || 0),
+      heading_deg: String(fromM.heading_deg || 0),
+      speed_kmh: String(fromM.speed_kmh || 0),
+      mode: fromM.mode || 'HFIP12'
+    });
+    if (toM) {
+      qs.set('rx_callsign', toM.callsign || '');
+      qs.set('rx_lat', String(toM.lat));
+      qs.set('rx_lon', String(toM.lon));
+      qs.set('rx_power_w', String(toM.power_w || 100));
+      qs.set('rx_antenna', toM.antenna || 'dipole');
+      qs.set('rx_height_m', String(toM.antenna_height_m || 10));
+      qs.set('rx_atten_db', String(toM.attenuation_db || 1));
+    }
+    return qs.toString();
+  }
+
+  function populateSimStationSelects() {
+    const fromSel = document.getElementById('simFromStationSel');
+    const toSel = document.getElementById('simToStationSel');
+    const mobiles = state.mobiles || [];
+    const meta = document.getElementById('mobileCoverageMeta');
+    const curFrom = meta ? (meta.dataset.callsign || '').toUpperCase() : state.txCallsign.toUpperCase();
+    const curTo = meta ? (meta.dataset.rxCallsign || '').toUpperCase() : state.rxCallsign.toUpperCase();
+
+    if (fromSel) {
+      let opts = '';
+      for (const m of mobiles) {
+        const sel = (m.callsign || '').toUpperCase() === curFrom ? ' selected' : '';
+        opts += `<option value="${m.id}"${sel}>TX: ${m.callsign} (${m.grid})</option>`;
+      }
+      fromSel.innerHTML = opts || `<option value="">TX: ${curFrom || 'Station'}</option>`;
+    }
+    if (toSel) {
+      let opts = `<option value="">${msg.noPartnerOpt}</option>`;
+      for (const m of mobiles) {
+        const sel = curTo && (m.callsign || '').toUpperCase() === curTo ? ' selected' : '';
+        opts += `<option value="${m.id}"${sel}>RX: ${m.callsign} (${m.grid})</option>`;
+      }
+      toSel.innerHTML = opts;
+    }
+  }
+
+  window.hfPulseSelectSimStation = function (role, id) {
+    const mobiles = state.mobiles || [];
+    const meta = document.getElementById('mobileCoverageMeta');
+    const curFromCall = meta ? (meta.dataset.callsign || '').toUpperCase() : state.txCallsign.toUpperCase();
+    const curToCall = meta ? (meta.dataset.rxCallsign || '').toUpperCase() : state.rxCallsign.toUpperCase();
+    let fromM = mobiles.find((x) => (x.callsign || '').toUpperCase() === curFromCall) || mobiles[0];
+    let toM = mobiles.find((x) => (x.callsign || '').toUpperCase() === curToCall) || null;
+
+    if (role === 'from') {
+      const picked = mobiles.find((x) => x.id === id);
+      if (!picked) return;
+      fromM = picked;
+      if (toM && toM.id === fromM.id) toM = null;
+    } else {
+      toM = id ? (mobiles.find((x) => x.id === id) || null) : null;
+      if (toM && fromM && toM.id === fromM.id) toM = null;
+    }
+    if (!fromM) return;
+
+    state.txCallsign = fromM.callsign;
+    state.txGrid = fromM.grid;
+    state.txLat = fromM.lat;
+    state.txLon = fromM.lon;
+    state.txPowerW = fromM.power_w || 50;
+    state.txAntenna = fromM.antenna || 'whip';
+    state.txHeightM = fromM.antenna_height_m || 2.5;
+    state.txAttenDB = fromM.attenuation_db || 0;
+    state.txMode = fromM.mode || 'HFIP12';
+
+    if (toM) {
+      state.rxCallsign = toM.callsign;
+      state.rxGrid = toM.grid;
+      state.rxLat = toM.lat;
+      state.rxLon = toM.lon;
+    } else {
+      state.rxCallsign = '';
+    }
+
+    const qs = buildSimQSFromStations(fromM, toM);
     if (window.htmx) {
-      const qs = new URLSearchParams({
-        tx_grid: state.txGrid,
-        rx_grid: state.rxGrid,
-        power_w: pw ? pw.value : '100',
-        antenna: ant ? ant.value : 'yagi'
-      });
-      window.htmx.ajax('GET', `/ui/components/voacap-matrix?${qs.toString()}`, {
-        target: '#dockVoacapBody',
+      window.htmx.ajax('GET', `/ui/components/mobile-sim?${qs}`, {
+        target: '#dockMobileBody',
         swap: 'innerHTML'
       });
     }
+    triggerVOACAPRefresh();
+    renderMobileStationList();
+  };
+
+  window.hfPulseSwapSimStations = function () {
+    const mobiles = state.mobiles || [];
+    const meta = document.getElementById('mobileCoverageMeta');
+    const curFromCall = (meta ? meta.dataset.callsign : state.txCallsign || '').toUpperCase();
+    const curToCall = (meta ? meta.dataset.rxCallsign : state.rxCallsign || '').toUpperCase();
+    const fromM = mobiles.find((x) => (x.callsign || '').toUpperCase() === curFromCall);
+    const toM = mobiles.find((x) => (x.callsign || '').toUpperCase() === curToCall);
+    if (!fromM || !toM) return;
+
+    state.txCallsign = toM.callsign;
+    state.txGrid = toM.grid;
+    state.txLat = toM.lat;
+    state.txLon = toM.lon;
+    state.txPowerW = toM.power_w || 50;
+    state.txAntenna = toM.antenna || 'whip';
+    state.txHeightM = toM.antenna_height_m || 2.5;
+    state.txAttenDB = toM.attenuation_db || 0;
+    state.txMode = toM.mode || 'HFIP12';
+
+    state.rxCallsign = fromM.callsign;
+    state.rxGrid = fromM.grid;
+    state.rxLat = fromM.lat;
+    state.rxLon = fromM.lon;
+
+    const qs = buildSimQSFromStations(toM, fromM);
+    if (window.htmx) {
+      window.htmx.ajax('GET', `/ui/components/mobile-sim?${qs}`, {
+        target: '#dockMobileBody',
+        swap: 'innerHTML'
+      });
+    }
+    triggerVOACAPRefresh();
+    renderMobileStationList();
+  };
+
+  window.hfPulseApplySimPower = function (powerW) {
+    const el = document.getElementById('mobPowerInput');
+    const form = document.getElementById('mobileSimForm');
+    if (el && form) {
+      el.value = String(powerW);
+      state.txPowerW = Number(powerW);
+      form.requestSubmit();
+      triggerVOACAPRefresh();
+    }
+  };
+
+  window.hfPulseApplySimAntenna = function (ant) {
+    const el = document.getElementById('mobAntSelect');
+    const form = document.getElementById('mobileSimForm');
+    if (el && form) {
+      el.value = ant;
+      state.txAntenna = ant;
+      form.requestSubmit();
+      triggerVOACAPRefresh();
+    }
+  };
+
+  function populateVoacapStationSelects() {
+    const txSel = document.getElementById('voacapTxStationSel');
+    const rxSel = document.getElementById('voacapRxStationSel');
+    const mobiles = state.mobiles || [];
+    if (txSel) {
+      let opts = `<option value="">TX: ${state.txCallsign || state.txGrid}</option>`;
+      for (const m of mobiles) {
+        const selected = state.txCallsign && state.txCallsign === m.callsign ? ' selected' : '';
+        opts += `<option value="${m.id}"${selected}>TX: ${m.callsign} (${m.grid})</option>`;
+      }
+      txSel.innerHTML = opts;
+    }
+    if (rxSel) {
+      let opts = `<option value="">RX: ${state.rxCallsign || state.rxGrid}</option>`;
+      for (const m of mobiles) {
+        const selected = state.rxCallsign && state.rxCallsign === m.callsign ? ' selected' : '';
+        opts += `<option value="${m.id}"${selected}>RX: ${m.callsign} (${m.grid})</option>`;
+      }
+      rxSel.innerHTML = opts;
+    }
   }
+
+  window.hfPulseSelect24hEndpoint = function (role, id) {
+    if (!id) return;
+    const m = (state.mobiles || []).find((x) => x.id === id);
+    if (!m) return;
+    // Always set (do not toggle off) when chosen from dropdown
+    if (role === 'qth') {
+      state.txCallsign = '';
+    } else {
+      state.rxCallsign = '';
+    }
+    window.hfPulseAssignStationTo24h(
+      role,
+      m.callsign,
+      m.grid,
+      Number(m.power_w) || 50,
+      m.antenna || 'whip',
+      Number(m.antenna_height_m) || 2.5,
+      Number(m.attenuation_db) || 0,
+      m.mode || 'HFIP12',
+      Number(m.lat),
+      Number(m.lon)
+    );
+  };
 
   // Concentric HF Propagation Zones (Ground wave -> Skip/Dead zone -> 1-hop -> 2-hop Skywave)
   async function refreshConcentricZones() {
     zoneLayer.clearLayers();
-    if (!isChecked('layerZones')) return;
+    if (!state.showQTH || !isChecked('layerZones')) {
+      const dockMobile = document.getElementById('dockMobile');
+      if (!dockMobile || !dockMobile.classList.contains('active')) {
+        state.activeCoverage = null;
+        hideCursorQualityHud();
+      }
+      return;
+    }
     const band = state.band || '20m';
     const pw = document.getElementById('powerInput');
     const qs = new URLSearchParams({
@@ -277,54 +640,74 @@
       const z = data.zones;
       if (!z) return;
 
+      const oneHopTier = z.coverage_tier || classifySNRToTier((z.est_one_hop_cn_db || 0) - 4);
+      const twoHopTier = stepDownTier(oneHopTier);
+      const oneHopColor = TIER_COLORS[oneHopTier] || TIER_COLORS.good;
+      const twoHopColor = TIER_COLORS[twoHopTier] || TIER_COLORS.marginal;
+
+      state.activeCoverage = {
+        label: state.txCallsign ? `QTH ${state.txCallsign}` : `QTH ${z.tx_grid}`,
+        lat: z.tx_lat,
+        lon: z.tx_lon,
+        band: z.band,
+        freqMHz: z.freq_mhz,
+        groundKM: z.ground_wave_km,
+        skipKM: z.skip_zone_outer_km,
+        oneHopKM: z.one_hop_outer_km,
+        twoHopKM: z.two_hop_outer_km,
+        nvis: z.nvis_active,
+        snr1: (z.est_one_hop_snr_db !== undefined ? z.est_one_hop_snr_db : (z.est_one_hop_cn_db - 4)),
+        cn1: z.est_one_hop_cn_db,
+        field1: z.est_one_hop_field_dbuvm,
+        kbps1: z.est_one_hop_kbps || 0,
+        tier1: oneHopTier
+      };
+
       for (const lonShift of [0, 360]) {
         const center = [z.tx_lat, z.tx_lon + lonShift];
-        // 2-Hop Skywave outer reach
+        // 2-Hop Skywave outer reach (synced with 24h chart palette)
         L.circle(center, {
           radius: z.two_hop_outer_km * 1000,
-          color: 'rgba(56, 189, 248, 0.25)',
-          weight: 1,
-          dashArray: '4 6',
-          fillColor: '#38bdf8',
-          fillOpacity: 0.03,
+          color: twoHopColor,
+          weight: 1.3,
+          dashArray: '5 6',
+          fillColor: twoHopColor,
+          fillOpacity: 0.08,
           interactive: false
         }).addTo(zoneLayer);
 
-        // 1-Hop Skywave coverage zone
+        // 1-Hop Skywave coverage zone (synced with 24h chart palette)
         L.circle(center, {
           radius: z.one_hop_outer_km * 1000,
-          color: 'rgba(34, 197, 94, 0.45)',
-          weight: 1.5,
-          fillColor: '#22c55e',
-          fillOpacity: 0.07
-        })
-          .bindTooltip(`1-Hop Skywave (${z.band}, ${z.freq_mhz} MHz) · Est. E=${z.est_one_hop_field_dbuvm} dBµV/m · ${z.est_one_hop_s_meter} · C/N=${z.est_one_hop_cn_db} dB`)
-          .addTo(zoneLayer);
+          color: oneHopColor,
+          weight: 1.8,
+          fillColor: oneHopColor,
+          fillOpacity: 0.14,
+          interactive: false
+        }).addTo(zoneLayer);
 
         // Skip (Dead) Zone boundary when frequency > foF2
         if (!z.nvis_active && z.skip_zone_outer_km > z.ground_wave_km) {
           L.circle(center, {
             radius: z.skip_zone_outer_km * 1000,
-            color: 'rgba(245, 158, 11, 0.65)',
+            color: TIER_COLORS.closed,
             weight: 1.5,
             dashArray: '6 5',
-            fillColor: '#050c17',
-            fillOpacity: 0.22
-          })
-            .bindTooltip(`Skip (Dead) Zone: ${z.ground_wave_km}–${z.skip_zone_outer_km} km (foF2=${z.fof2_mhz} MHz)`)
-            .addTo(zoneLayer);
+            fillColor: '#162032',
+            fillOpacity: 0.34,
+            interactive: false
+          }).addTo(zoneLayer);
         }
 
-        // Ground Wave omnidirectional circle
+        // Ground Wave omnidirectional circle (Strong)
         L.circle(center, {
           radius: z.ground_wave_km * 1000,
-          color: '#34d399',
-          weight: 1.5,
-          fillColor: '#34d399',
-          fillOpacity: 0.22
-        })
-          .bindTooltip(`Ground Wave Zone (~${z.ground_wave_km} km)`)
-          .addTo(zoneLayer);
+          color: TIER_COLORS.strong,
+          weight: 1.6,
+          fillColor: TIER_COLORS.strong,
+          fillOpacity: 0.24,
+          interactive: false
+        }).addTo(zoneLayer);
       }
     } catch (_err) {
       // Ignore transient errors
@@ -388,9 +771,133 @@
     }
   }
 
+  window.hfPulseClearQTH = function () {
+    state.showQTH = false;
+    state.txCallsign = '';
+    state.txLat = null;
+    state.txLon = null;
+    state.txHeightM = 0;
+    state.txAttenDB = 0;
+    state.showQTHDX = state.showDX;
+    map.closePopup();
+    renderQTHDXPins();
+    refreshConcentricZones();
+    renderMobileStationList();
+  };
+
+  window.hfPulseClearDX = function () {
+    state.showDX = false;
+    state.rxCallsign = '';
+    state.rxLat = null;
+    state.rxLon = null;
+    state.showQTHDX = state.showQTH;
+    map.closePopup();
+    renderQTHDXPins();
+    renderMobileStationList();
+  };
+
+  window.hfPulseClearQTHDX = function () {
+    state.showQTH = false;
+    state.showDX = false;
+    state.showQTHDX = false;
+    state.txCallsign = '';
+    state.rxCallsign = '';
+    state.txLat = null;
+    state.txLon = null;
+    state.rxLat = null;
+    state.rxLon = null;
+    state.txHeightM = 0;
+    state.txAttenDB = 0;
+    map.closePopup();
+    renderQTHDXPins();
+    refreshConcentricZones();
+    renderMobileStationList();
+  };
+
+  window.hfPulseAssignFormTo24h = function (role, form) {
+    if (!form) return;
+    const fd = new FormData(form);
+    const lat = Number(fd.get('lat')) || 35.65;
+    const lon = Number(fd.get('lon')) || 139.75;
+    const grid = latLonToGrid4(lat, lon);
+    window.hfPulseAssignStationTo24h(
+      role,
+      String(fd.get('callsign') || '').trim(),
+      grid,
+      Number(fd.get('power_w')) || 50,
+      String(fd.get('antenna') || 'whip'),
+      Number(fd.get('antenna_height_m')) || 2.5,
+      Number(fd.get('attenuation_db')) || 0,
+      String(fd.get('mode') || 'HFIP12'),
+      lat,
+      lon
+    );
+  };
+
+  window.hfPulseAssignStationTo24h = function (role, callsign, grid, powerW, antenna, heightM, attenDB, mode, lat, lon) {
+    map.closePopup();
+    const hasLatLon = typeof lat === 'number' && typeof lon === 'number' && !Number.isNaN(lat) && !Number.isNaN(lon);
+    const normGrid = (grid && grid.length >= 4)
+      ? grid.toUpperCase().slice(0, 6)
+      : (hasLatLon ? latLonToGrid4(lat, lon) : 'PM95');
+    if (role === 'qth') {
+      if (state.showQTH && state.txCallsign && state.txCallsign === callsign) {
+        window.hfPulseClearQTH();
+        return;
+      }
+      state.txGrid = normGrid;
+      state.txCallsign = callsign || '';
+      state.txLat = hasLatLon ? lat : null;
+      state.txLon = hasLatLon ? lon : null;
+      state.txPowerW = Number(powerW) || 50;
+      state.txAntenna = antenna || 'whip';
+      state.txMode = mode || 'HFIP12';
+      state.txHeightM = Number(heightM) || 0;
+      state.txAttenDB = Number(attenDB) || 0;
+      state.showQTH = false;
+      state.showQTHDX = false;
+      const txInput = document.getElementById('txGridInput');
+      if (txInput) txInput.value = state.txGrid;
+      const pwrInput = document.getElementById('powerInput');
+      if (pwrInput && powerW > 0) pwrInput.value = String(Math.round(powerW));
+      const antInput = document.getElementById('antennaInput');
+      if (antInput && antenna) {
+        for (const opt of antInput.options) {
+          if (opt.value === antenna) { antInput.value = antenna; break; }
+        }
+      }
+      const modeSel = document.querySelector('#dockVoacapBody select[name="mode"]');
+      if (modeSel && mode) modeSel.value = mode;
+    } else {
+      if (state.showDX && state.rxCallsign && state.rxCallsign === callsign) {
+        window.hfPulseClearDX();
+        return;
+      }
+      state.rxGrid = normGrid;
+      state.rxCallsign = callsign || '';
+      state.rxLat = hasLatLon ? lat : null;
+      state.rxLon = hasLatLon ? lon : null;
+      state.showDX = true;
+      state.showQTHDX = true;
+      const rxInput = document.getElementById('rxGridInput');
+      if (rxInput) rxInput.value = state.rxGrid;
+    }
+    const voacapTab = document.querySelector('.dock-tab[data-tab="voacap"]');
+    if (voacapTab && !voacapTab.classList.contains('active')) {
+      voacapTab.click();
+    }
+    renderQTHDXPins();
+    triggerVOACAPRefresh();
+    refreshConcentricZones();
+    loadMobileStations();
+  };
+
   window.hfPulseSetTX = function (grid, powerW) {
     if (!grid || grid.length < 4) return;
     state.txGrid = grid.toUpperCase().slice(0, 6);
+    state.txCallsign = '';
+    state.showQTH = true;
+    state.showQTHDX = true;
     const pwrInput = document.querySelector('#voacapQuickForm input[name="power_w"]');
     if (pwrInput && powerW > 0) pwrInput.value = String(Math.round(powerW));
     renderQTHDXPins();
@@ -402,10 +909,531 @@
   window.hfPulseSetDX = function (grid) {
     if (!grid || grid.length < 4) return;
     state.rxGrid = grid.toUpperCase().slice(0, 6);
+    state.rxCallsign = '';
+    state.showDX = true;
+    state.showQTHDX = true;
     renderQTHDXPins();
     triggerVOACAPRefresh();
     map.closePopup();
   };
+
+  window.hfPulseSaveMobile = async function (form) {
+    if (!form) return;
+    const fd = new FormData(form);
+    const payload = {
+      callsign: String(fd.get('callsign') || '').trim(),
+      lat: Number(fd.get('lat')) || 35.65,
+      lon: Number(fd.get('lon')) || 139.75,
+      freq_khz: Number(fd.get('freq_khz')) || 7074,
+      power_w: Number(fd.get('power_w')) || 50,
+      antenna: String(fd.get('antenna') || 'whip'),
+      antenna_height_m: Number(fd.get('antenna_height_m')) || 2.5,
+      attenuation_db: Number(fd.get('attenuation_db')) || 0,
+      heading_deg: Number(fd.get('heading_deg')) || 0,
+      speed_kmh: Math.max(0, Number(fd.get('speed_kmh')) || 0),
+      mode: String(fd.get('mode') || 'HFIP12')
+    };
+    const statusEl = document.getElementById('mobileSaveStatus');
+    try {
+      const res = await fetch('/v1/mobiles', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload)
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        if (statusEl) statusEl.textContent = 'Error: ' + (data.error || res.status);
+        return;
+      }
+      if (statusEl) statusEl.textContent = `${msg.mobileSaved} ${data.callsign} (${data.grid})`;
+      loadMobileStations();
+    } catch (err) {
+      if (statusEl) statusEl.textContent = 'Save failed: ' + err.message;
+    }
+  };
+
+  window.hfPulseSelectMobileFreq = function (freqKHz) {
+    const inp = document.getElementById('mobFreqInput');
+    const form = document.getElementById('mobileSimForm');
+    if (inp && form) {
+      inp.value = String(freqKHz);
+      form.requestSubmit();
+    }
+  };
+
+  async function renderMobileCoverageFromMeta() {
+    mobileCoverageLayer.clearLayers();
+    const meta = document.getElementById('mobileCoverageMeta');
+    const dockMobile = document.getElementById('dockMobile');
+    if (!meta || !dockMobile || !dockMobile.classList.contains('active')) return;
+
+    const params = new URLSearchParams({
+      lat: meta.dataset.lat || '35.65',
+      lon: meta.dataset.lon || '139.75',
+      freq_khz: meta.dataset.freqKhz || '7074',
+      power_w: meta.dataset.powerW || '50',
+      antenna: meta.dataset.antenna || 'whip',
+      antenna_height_m: meta.dataset.heightM || '2.5',
+      attenuation_db: meta.dataset.attenDb || '3.0',
+      mode: meta.dataset.mode || 'HFIP12'
+    });
+
+    try {
+      const res = await fetch('/v1/predict/coverage?' + params.toString());
+      if (!res.ok) return;
+      const data = await res.json();
+      const cov = data.coverage;
+      if (!cov || !cov.zones) return;
+      const z = cov.zones;
+
+      const tier1 = z.coverage_tier || classifySNRToTier(z.est_one_hop_snr_db);
+      const tier2 = stepDownTier(tier1);
+      const tierColor = TIER_COLORS[tier1] || TIER_COLORS.good;
+      const twoHopColor = TIER_COLORS[tier2] || TIER_COLORS.marginal;
+
+      state.activeCoverage = {
+        label: meta.dataset.callsign || 'Station',
+        lat: cov.lat,
+        lon: cov.lon,
+        band: z.band,
+        freqMHz: z.freq_mhz,
+        groundKM: z.ground_wave_km,
+        skipKM: z.skip_zone_outer_km,
+        oneHopKM: z.one_hop_outer_km,
+        twoHopKM: z.two_hop_outer_km,
+        nvis: z.nvis_active,
+        snr1: z.est_one_hop_snr_db,
+        cn1: z.est_one_hop_cn_db,
+        field1: z.est_one_hop_field_dbuvm,
+        kbps1: z.est_one_hop_kbps || 0,
+        tier1: tier1
+      };
+
+      for (const lonShift of [0, 360]) {
+        const center = [cov.lat, cov.lon + lonShift];
+        if (z.two_hop_outer_km > 0) {
+          L.circle(center, {
+            radius: z.two_hop_outer_km * 1000,
+            color: twoHopColor,
+            weight: 1.3,
+            dashArray: '5 6',
+            fillColor: twoHopColor,
+            fillOpacity: 0.08,
+            interactive: false
+          }).addTo(mobileCoverageLayer);
+        }
+        if (z.one_hop_outer_km > 0) {
+          L.circle(center, {
+            radius: z.one_hop_outer_km * 1000,
+            color: tierColor,
+            weight: 2.0,
+            fillColor: tierColor,
+            fillOpacity: 0.16,
+            interactive: false
+          }).addTo(mobileCoverageLayer);
+        }
+        if (!z.nvis_active && z.skip_zone_outer_km > z.ground_wave_km) {
+          L.circle(center, {
+            radius: z.skip_zone_outer_km * 1000,
+            color: TIER_COLORS.closed,
+            weight: 1.5,
+            dashArray: '6 5',
+            fillColor: '#162032',
+            fillOpacity: 0.34,
+            interactive: false
+          }).addTo(mobileCoverageLayer);
+        }
+        L.circle(center, {
+          radius: z.ground_wave_km * 1000,
+          color: TIER_COLORS.strong,
+          weight: 2.0,
+          fillColor: TIER_COLORS.strong,
+          fillOpacity: 0.26,
+          interactive: false
+        }).addTo(mobileCoverageLayer);
+      }
+
+      // Draw From -> To great-circle link simultaneously over coverage rings when partner station is selected
+      if (meta.dataset.hasRx === '1' && meta.dataset.rxLat && meta.dataset.rxLon) {
+        const rxLat = Number(meta.dataset.rxLat);
+        const rxLon = Number(meta.dataset.rxLon);
+        if (!Number.isNaN(rxLat) && !Number.isNaN(rxLon)) {
+          const linkSNR = Number(meta.dataset.rxSnr);
+          const linkTier = Number.isNaN(linkSNR) ? tier1 : classifySNRToTier(linkSNR);
+          const linkCol = TIER_COLORS[linkTier] || TIER_COLORS.good;
+          const linkTip = `<strong>${meta.dataset.callsign || 'TX'} → ${meta.dataset.rxCallsign || 'RX'}</strong> · ${meta.dataset.rxDist || '?'} km · Zone: <code>${meta.dataset.rxZone || '-'}</code> · S/N ${meta.dataset.rxSnr || '-'} dB · REL ${meta.dataset.rxRel || '-'}%`;
+          for (const lonShift of [0, 360]) {
+            L.polyline([[cov.lat, cov.lon + lonShift], [rxLat, rxLon + lonShift]], {
+              color: linkCol,
+              weight: 3.0,
+              dashArray: '8 5',
+              opacity: 0.95
+            })
+              .bindTooltip(linkTip)
+              .addTo(mobileCoverageLayer);
+          }
+        }
+      }
+
+      // Draggable Station Coverage Pin with heading vector & RF equipment hover tooltip
+      const speedKmh = Number(meta.dataset.speedKmh) || 0;
+      const headingDeg = Number(meta.dataset.headingDeg) || 0;
+      const isFixed = speedKmh <= 0;
+      const iconEmoji = isFixed ? '📡' : '🚗';
+      const motionText = isFixed ? `${msg.fixedLabel} (0 km/h)` : `${msg.mobileLabel} ${speedKmh.toFixed(0)} km/h · ${headingDeg.toFixed(0)}°`;
+
+      if (!isFixed) {
+        const rad = (headingDeg * Math.PI) / 180;
+        const vecLenDeg = Math.min(4.5, Math.max(1.2, speedKmh / 30.0));
+        const dLat = Math.cos(rad) * vecLenDeg;
+        const dLon = (Math.sin(rad) * vecLenDeg) / Math.max(0.25, Math.cos((cov.lat * Math.PI) / 180));
+        for (const lonShift of [0, 360]) {
+          L.polyline([[cov.lat, cov.lon + lonShift], [cov.lat + dLat, cov.lon + lonShift + dLon]], {
+            color: '#22c55e',
+            weight: 2.6,
+            dashArray: '4 4'
+          }).addTo(mobileCoverageLayer);
+        }
+      }
+
+      const pinTooltipHTML = `
+        <div style="font-size:11px;line-height:1.4;">
+          <strong>${iconEmoji} ${meta.dataset.callsign || 'STA'}</strong> (${cov.grid}) · ${motionText}<br/>
+          ${Number(cov.freq_khz).toFixed(1)} kHz (${z.band}) · ${Number(cov.power_w).toFixed(0)}W · ${meta.dataset.mode || 'HFIP12'}<br/>
+          Ant: ${cov.antenna || 'whip'} (${cov.antenna_height_m}m) · Atten: ${cov.attenuation_db} dB<br/>
+          Ground: 0–${z.ground_wave_km} km · 1-Hop: ${z.one_hop_outer_km > 0 ? '~' + z.one_hop_outer_km + ' km' : 'Closed'} (${z.est_one_hop_s_meter})
+        </div>`;
+      const activeCallUp = (meta.dataset.callsign || '').toUpperCase();
+      const matchedMob = (state.mobiles || []).find((x) => (x.callsign || '').toUpperCase() === activeCallUp);
+      const isPinLocked = matchedMob ? Boolean(matchedMob.locked) : false;
+
+      const pin = L.marker([cov.lat, cov.lon], {
+        draggable: !isPinLocked,
+        icon: makePinIcon(`${iconEmoji}${isPinLocked ? '🔒' : ''} ${meta.dataset.callsign || 'STA'}`, 'qth-pin')
+      })
+        .bindTooltip(pinTooltipHTML, { direction: 'top', offset: [0, -10] })
+        .addTo(mobileCoverageLayer);
+
+      pin.on('contextmenu', (ev) => {
+        if (ev.originalEvent) {
+          ev.originalEvent.preventDefault();
+          ev.originalEvent.stopPropagation();
+        }
+        const freqEl = document.getElementById('mobFreqInput');
+        if (freqEl) {
+          freqEl.focus();
+          freqEl.select();
+        }
+      });
+
+      pin.on('dragend', async () => {
+        const pos = pin.getLatLng();
+        const clampedLat = Math.max(-85, Math.min(85, pos.lat));
+        const normLon = ((pos.lng + 180) % 360 + 360) % 360 - 180;
+        const latEl = document.getElementById('mobLatInput');
+        const lonEl = document.getElementById('mobLonInput');
+        const form = document.getElementById('mobileSimForm');
+        if (latEl && lonEl && form) {
+          latEl.value = clampedLat.toFixed(4);
+          lonEl.value = normLon.toFixed(4);
+          const fd = new FormData(form);
+          const call = String(fd.get('callsign') || '').trim().toUpperCase();
+          if (call && (state.mobiles || []).some((m) => (m.callsign || '').toUpperCase() === call)) {
+            await window.hfPulseSaveMobile(form);
+          }
+          if (state.showQTH && state.txCallsign && state.txCallsign.toUpperCase() === call) {
+            state.txLat = clampedLat;
+            state.txLon = normLon;
+            state.txGrid = latLonToGrid4(clampedLat, normLon);
+            triggerVOACAPRefresh();
+          }
+          if (state.showDX && state.rxCallsign && state.rxCallsign.toUpperCase() === call) {
+            state.rxLat = clampedLat;
+            state.rxLon = normLon;
+            state.rxGrid = latLonToGrid4(clampedLat, normLon);
+            triggerVOACAPRefresh();
+          }
+          form.requestSubmit();
+        }
+      });
+    } catch (_err) {
+      // Ignore transient errors
+    }
+  }
+
+  window.hfPulseOpenMobileSim = function (qs, focusFreq) {
+    const mobileTab = document.querySelector('.dock-tab[data-tab="mobile"]');
+    if (mobileTab) mobileTab.click();
+    if (focusFreq) {
+      state.pendingFocusFreq = true;
+    }
+    if (window.htmx) {
+      window.htmx.ajax('GET', `/ui/components/mobile-sim?${qs}`, {
+        target: '#dockMobileBody',
+        swap: 'innerHTML'
+      });
+    }
+    map.closePopup();
+  };
+
+  window.hfPulseToggleLock = async function (id) {
+    const m = (state.mobiles || []).find((x) => x.id === id);
+    if (!m) return;
+    const payload = Object.assign({}, m, { locked: !m.locked });
+    try {
+      const res = await fetch('/v1/mobiles', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload)
+      });
+      if (res.ok) {
+        map.closePopup();
+        await loadMobileStations();
+        renderMobileCoverageFromMeta();
+      }
+    } catch (_err) {
+      // Ignore transient errors
+    }
+  };
+
+  window.hfPulseDeleteMobile = async function (id) {
+    if (!id) return;
+    try {
+      const res = await fetch('/v1/mobiles/' + encodeURIComponent(id), { method: 'DELETE' });
+      if (res.ok) {
+        loadMobileStations();
+      }
+    } catch (_err) {
+      // Ignore transient errors
+    }
+  };
+
+  function renderMobileStationList() {
+    const container = document.getElementById('mobileStationList');
+    if (!container) return;
+    const mobiles = state.mobiles || [];
+    if (!mobiles.length) {
+      container.innerHTML = `<p class="muted-note">${msg.noMobiles}</p>`;
+      return;
+    }
+    const meta = document.getElementById('mobileCoverageMeta');
+    const activeCall = meta ? (meta.dataset.callsign || '').toUpperCase() : '';
+
+    let html = `<table class="band-table"><thead><tr>
+      <th>Call</th><th>Motion</th><th>Grid / Pos</th><th>kHz</th><th>W</th><th>Ant (H/Att)</th><th>Mode</th><th></th>
+    </tr></thead><tbody>`;
+    for (const m of mobiles) {
+      const spd = Number(m.speed_kmh) || 0;
+      const hdg = Number(m.heading_deg) || 0;
+      const isFixed = spd <= 0;
+      const iconEmoji = isFixed ? '📡' : '🚗';
+      const motionBadge = isFixed
+        ? `<span class="badge">${msg.fixedLabel} 0km/h</span>`
+        : `<span class="badge good">${msg.mobileLabel} ${spd.toFixed(0)}km/h · ${hdg.toFixed(0)}°</span>`;
+
+      const qs = new URLSearchParams({
+        callsign: m.callsign || '',
+        lat: String(m.lat || 35.65),
+        lon: String(m.lon || 139.75),
+        freq_khz: String(m.freq_khz || 7074),
+        power_w: String(m.power_w || 50),
+        antenna: m.antenna || 'whip',
+        antenna_height_m: String(m.antenna_height_m || 2.5),
+        attenuation_db: String(m.attenuation_db || 0),
+        heading_deg: String(hdg),
+        speed_kmh: String(spd),
+        mode: m.mode || 'HFIP12'
+      }).toString();
+      const isActive = (m.callsign || '').toUpperCase() === activeCall;
+      const isQTH = state.showQTH && state.txCallsign && state.txCallsign === m.callsign;
+      const isDX = state.showDX && state.rxCallsign && state.rxCallsign === m.callsign;
+      const safeCall = String(m.callsign || '').replace(/'/g, '');
+      const safeAnt = String(m.antenna || 'whip').replace(/'/g, '');
+      const safeMode = String(m.mode || 'HFIP12').replace(/'/g, '');
+      html += `<tr style="${isActive ? 'background:rgba(34,197,94,0.16);' : ''}">
+        <td><strong>${iconEmoji} ${m.callsign}</strong></td>
+        <td>${motionBadge}</td>
+        <td><code>${m.grid}</code> (${Number(m.lat).toFixed(2)}, ${Number(m.lon).toFixed(2)})</td>
+        <td>${Number(m.freq_khz).toFixed(1)}</td>
+        <td>${Number(m.power_w).toFixed(0)}W</td>
+        <td>${m.antenna} (${m.antenna_height_m}m / ${m.attenuation_db}dB)</td>
+        <td><span class="badge">${m.mode}</span></td>
+        <td style="white-space:nowrap;">
+          <button type="button" onclick="window.hfPulseOpenMobileSim('${qs}')" style="background:#22c55e;color:#04101d;border:none;border-radius:4px;padding:2px 6px;font-size:11px;font-weight:700;cursor:pointer;">${msg.showCoverage}</button>
+          <button type="button" onclick="window.hfPulseToggleLock('${m.id}')" style="background:${m.locked ? 'rgba(250,204,21,0.22)' : 'rgba(148,163,184,0.18)'};color:${m.locked ? '#fde047' : '#cbd5e1'};border:1px solid ${m.locked ? 'rgba(250,204,21,0.45)' : 'rgba(148,163,184,0.35)'};border-radius:4px;padding:2px 6px;font-size:11px;cursor:pointer;margin-left:3px;">${m.locked ? msg.unlockBtn : msg.lockBtn}</button>
+          <button type="button" onclick="window.hfPulseAssignStationTo24h('qth','${safeCall}','${m.grid}',${Number(m.power_w) || 50},'${safeAnt}',${Number(m.antenna_height_m) || 2.5},${Number(m.attenuation_db) || 0},'${safeMode}',${Number(m.lat)},${Number(m.lon)})" style="background:${isQTH ? '#f43f5e' : '#0ea5e9'};color:#04101d;border:none;border-radius:4px;padding:2px 6px;font-size:11px;font-weight:700;cursor:pointer;margin-left:3px;">${isQTH ? msg.clearQTHBtn : msg.setAsQTH}</button>
+          <button type="button" onclick="window.hfPulseAssignStationTo24h('dx','${safeCall}','${m.grid}',0,'',0,0,'',${Number(m.lat)},${Number(m.lon)})" style="background:${isDX ? '#f43f5e' : '#f59e0b'};color:#04101d;border:none;border-radius:4px;padding:2px 6px;font-size:11px;font-weight:700;cursor:pointer;margin-left:3px;">${isDX ? msg.clearDXBtn : msg.setAsDX}</button>
+          <button type="button" onclick="window.hfPulseDeleteMobile('${m.id}')" style="background:rgba(244,63,94,0.2);color:#fda4af;border:1px solid rgba(244,63,94,0.4);border-radius:4px;padding:2px 6px;font-size:11px;cursor:pointer;margin-left:3px;">${msg.deleteBtn}</button>
+        </td>
+      </tr>`;
+    }
+    html += '</tbody></table>';
+    container.innerHTML = html;
+  }
+
+  async function loadMobileStations() {
+    mobileLayer.clearLayers();
+    try {
+      const res = await fetch('/v1/mobiles');
+      if (!res.ok) return;
+      const data = await res.json();
+      const mobiles = data.mobiles || [];
+      state.mobiles = mobiles;
+      renderMobileStationList();
+      populateSimStationSelects();
+      populateVoacapStationSelects();
+      if (!isChecked('layerMobiles')) return;
+      for (const m of mobiles) {
+        const spd = Number(m.speed_kmh) || 0;
+        const hdg = Number(m.heading_deg) || 0;
+        const isFixed = spd <= 0;
+        const iconEmoji = isFixed ? '📡' : '🚗';
+        const markerColor = isFixed ? '#38bdf8' : '#22c55e';
+        const motionText = isFixed ? `${msg.fixedLabel} (0 km/h)` : `${msg.mobileLabel} ${spd.toFixed(0)} km/h · ${hdg.toFixed(0)}°`;
+
+        const qs = new URLSearchParams({
+          callsign: m.callsign || '',
+          lat: String(m.lat || 35.65),
+          lon: String(m.lon || 139.75),
+          freq_khz: String(m.freq_khz || 7074),
+          power_w: String(m.power_w || 50),
+          antenna: m.antenna || 'whip',
+          antenna_height_m: String(m.antenna_height_m || 2.5),
+          attenuation_db: String(m.attenuation_db || 0),
+          heading_deg: String(hdg),
+          speed_kmh: String(spd),
+          mode: m.mode || 'HFIP12'
+        }).toString();
+
+        const safeCall = String(m.callsign || '').replace(/'/g, '');
+        const safeAnt = String(m.antenna || 'whip').replace(/'/g, '');
+        const safeMode = String(m.mode || 'HFIP12').replace(/'/g, '');
+        const isQTH = state.showQTH && state.txCallsign && state.txCallsign === m.callsign;
+        const isDX = state.showDX && state.rxCallsign && state.rxCallsign === m.callsign;
+        const isLocked = Boolean(m.locked);
+        const popupHTML = `
+          <div style="font-size:12px;line-height:1.45;min-width:235px;">
+            <strong>${iconEmoji} ${m.callsign}</strong> ${m.name ? '— ' + m.name : ''}${isLocked ? ` <span style="color:#fde047;font-size:10px;">${msg.lockedTag}</span>` : ''}<br/>
+            <span>${motionText} · Grid <code>${m.grid}</code></span><br/>
+            <span>${Number(m.freq_khz).toFixed(1)} kHz · ${m.power_w}W · ${m.antenna} (${m.antenna_height_m}m)</span><br/>
+            <span style="color:#64748b;">${m.mode} · Atten ${m.attenuation_db} dB</span><br/>
+            <div style="margin-top:6px;display:flex;gap:5px;flex-wrap:wrap;">
+              <button type="button" onclick="window.hfPulseOpenMobileSim('${qs}')" style="background:${markerColor};color:#04101d;border:none;border-radius:4px;padding:3px 7px;font-weight:700;cursor:pointer;">${msg.openMobileSim}</button>
+              <button type="button" onclick="window.hfPulseToggleLock('${m.id}')" style="background:${isLocked ? '#facc15' : '#475569'};color:${isLocked ? '#04101d' : '#f8fafc'};border:none;border-radius:4px;padding:3px 7px;font-weight:700;cursor:pointer;">${isLocked ? msg.unlockBtn : msg.lockBtn}</button>
+              <button type="button" onclick="window.hfPulseAssignStationTo24h('qth','${safeCall}','${m.grid}',${Number(m.power_w) || 50},'${safeAnt}',${Number(m.antenna_height_m) || 2.5},${Number(m.attenuation_db) || 0},'${safeMode}',${Number(m.lat)},${Number(m.lon)})" style="background:${isQTH ? '#f43f5e' : '#0ea5e9'};color:#04101d;border:none;border-radius:4px;padding:3px 7px;font-weight:700;cursor:pointer;">${isQTH ? msg.clearQTHBtn : msg.setAsQTH}</button>
+              <button type="button" onclick="window.hfPulseAssignStationTo24h('dx','${safeCall}','${m.grid}',0,'',0,0,'',${Number(m.lat)},${Number(m.lon)})" style="background:${isDX ? '#f43f5e' : '#f59e0b'};color:#04101d;border:none;border-radius:4px;padding:3px 7px;font-weight:700;cursor:pointer;">${isDX ? msg.clearDXBtn : msg.setAsDX}</button>
+            </div>
+          </div>`;
+
+        const mobTooltipHTML = `
+          <div style="font-size:11px;line-height:1.4;">
+            <strong>${iconEmoji} ${m.callsign}</strong>${m.name ? ' — ' + m.name : ''} (${m.grid})${isLocked ? ' · ' + msg.lockedTag : ''}<br/>
+            ${motionText} · ${Number(m.freq_khz).toFixed(1)} kHz · ${Number(m.power_w).toFixed(0)}W · ${m.mode}<br/>
+            Ant: ${m.antenna} (${m.antenna_height_m}m) · Atten: ${m.attenuation_db} dB
+          </div>`;
+
+        const dotIcon = L.divIcon({
+          className: '',
+          html: `<div style="width:14px;height:14px;border-radius:50%;background:${markerColor};border:2px solid ${isLocked ? '#facc15' : '#ffffff'};box-shadow:0 0 6px ${markerColor};cursor:${isLocked ? 'pointer' : 'grab'};"></div>`,
+          iconSize: [14, 14],
+          iconAnchor: [7, 7]
+        });
+
+        for (const lonShift of [0, 360]) {
+          if (!isFixed) {
+            const rad = (hdg * Math.PI) / 180;
+            const vecLenDeg = Math.min(3.0, Math.max(0.9, spd / 35.0));
+            const dLat = Math.cos(rad) * vecLenDeg;
+            const dLon = (Math.sin(rad) * vecLenDeg) / Math.max(0.25, Math.cos((m.lat * Math.PI) / 180));
+            L.polyline([[m.lat, m.lon + lonShift], [m.lat + dLat, m.lon + lonShift + dLon]], {
+              color: markerColor,
+              weight: 2.0,
+              opacity: 0.85
+            }).addTo(mobileLayer);
+          }
+          const mk = L.marker([m.lat, m.lon + lonShift], {
+            draggable: !isLocked,
+            icon: dotIcon
+          })
+            .bindTooltip(mobTooltipHTML, { direction: 'top', offset: [0, -8] })
+            .bindPopup(popupHTML)
+            .addTo(mobileLayer);
+
+          mk.on('contextmenu', (ev) => {
+            if (ev.originalEvent) {
+              ev.originalEvent.preventDefault();
+              ev.originalEvent.stopPropagation();
+            }
+            window.hfPulseOpenMobileSim(qs, true);
+          });
+
+          mk.on('dragend', async () => {
+            const pos = mk.getLatLng();
+            const clampedLat = Math.max(-85, Math.min(85, pos.lat));
+            const normLon = ((pos.lng + 180) % 360 + 360) % 360 - 180;
+            const updatedPayload = {
+              id: m.id,
+              callsign: m.callsign,
+              name: m.name || '',
+              vehicle_type: m.vehicle_type || (isFixed ? 'fixed' : 'vehicle'),
+              lat: clampedLat,
+              lon: normLon,
+              freq_khz: m.freq_khz || 7074,
+              power_w: m.power_w || 50,
+              antenna: m.antenna || 'whip',
+              antenna_height_m: m.antenna_height_m || 2.5,
+              attenuation_db: m.attenuation_db || 0,
+              heading_deg: hdg,
+              speed_kmh: spd,
+              mode: m.mode || 'HFIP12'
+            };
+            try {
+              const ures = await fetch('/v1/mobiles', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(updatedPayload)
+              });
+              if (ures.ok) {
+                const saved = await ures.json();
+                const callUp = (saved.callsign || '').toUpperCase();
+                if (state.showQTH && state.txCallsign && state.txCallsign.toUpperCase() === callUp) {
+                  state.txLat = saved.lat;
+                  state.txLon = saved.lon;
+                  state.txGrid = saved.grid;
+                  renderQTHDXPins();
+                  triggerVOACAPRefresh();
+                  refreshConcentricZones();
+                }
+                if (state.showDX && state.rxCallsign && state.rxCallsign.toUpperCase() === callUp) {
+                  state.rxLat = saved.lat;
+                  state.rxLon = saved.lon;
+                  state.rxGrid = saved.grid;
+                  renderQTHDXPins();
+                  triggerVOACAPRefresh();
+                }
+                const meta = document.getElementById('mobileCoverageMeta');
+                if (meta && (meta.dataset.callsign || '').toUpperCase() === callUp) {
+                  const latEl = document.getElementById('mobLatInput');
+                  const lonEl = document.getElementById('mobLonInput');
+                  const form = document.getElementById('mobileSimForm');
+                  if (latEl && lonEl && form) {
+                    latEl.value = saved.lat.toFixed(4);
+                    lonEl.value = saved.lon.toFixed(4);
+                    form.requestSubmit();
+                  }
+                }
+                loadMobileStations();
+              }
+            } catch (_err) {
+              // Ignore transient errors
+            }
+          });
+        }
+      }
+    } catch (_err) {
+      // Ignore transient errors
+    }
+  }
 
   window.hfPulseImportStationsCSV = async function (input) {
     if (!input || !input.files || !input.files.length) return;
@@ -429,39 +1457,120 @@
     }
   };
 
+  function getQTHSettings() {
+    const pwrEl = document.getElementById('powerInput');
+    const antEl = document.getElementById('antennaInput');
+    const bandEl = document.getElementById('bandSelect');
+    const modeEl = document.getElementById('modeSelect');
+    const voacapModeEl = document.querySelector('#dockVoacapBody select[name="mode"]');
+    const bandCenters = {
+      '80m': '3.6', '60m': '5.3', '40m': '7.1', '30m': '10.1',
+      '20m': '14.2', '17m': '18.1', '15m': '21.2', '12m': '24.9', '10m': '28.4'
+    };
+    const band = (bandEl && bandEl.value) ? bandEl.value : '20m';
+    const freqMHz = bandCenters[band] || '14.2';
+    const powerW = pwrEl ? (Number(pwrEl.value) || 100) : 100;
+    const antenna = antEl ? (antEl.options[antEl.selectedIndex]?.text || antEl.value) : 'Yagi';
+    const mode = (voacapModeEl && voacapModeEl.value)
+      ? voacapModeEl.options[voacapModeEl.selectedIndex]?.text || voacapModeEl.value
+      : ((modeEl && modeEl.value) ? modeEl.value : 'SSB (2.4 kHz)');
+    return { band, freqMHz, powerW, antenna, mode };
+  }
+
+  function buildQTHTooltipHTML(lat, lon) {
+    const cfg = getQTHSettings();
+    return `
+      <div style="font-size:11px;line-height:1.4;">
+        <strong>📍 QTH ${state.txGrid}</strong> (${lat.toFixed(2)}, ${lon.toFixed(2)})<br/>
+        ${cfg.band} (${cfg.freqMHz} MHz) · ${cfg.powerW}W · ${cfg.mode}<br/>
+        Ant: ${cfg.antenna}
+      </div>`;
+  }
+
+  function updateQTHTooltip() {
+    if (!qthMarker) return;
+    const pos = qthMarker.getLatLng();
+    qthMarker.setTooltipContent(buildQTHTooltipHTML(pos.lat, pos.lng));
+  }
+
   function renderQTHDXPins() {
     qthDxLayer.clearLayers();
-    const txLL = gridToLatLon(state.txGrid) || [35.5, 139.0];
-    const rxLL = gridToLatLon(state.rxGrid) || [37.5, -123.0];
+    qthMarker = null;
+    dxMarker = null;
+    if (!state.showQTH && !state.showDX) return;
+    const txLL = (state.txLat !== null && state.txLon !== null) ? [state.txLat, state.txLon] : (gridToLatLon(state.txGrid) || [35.5, 139.0]);
+    const rxLL = (state.rxLat !== null && state.rxLon !== null) ? [state.rxLat, state.rxLon] : (gridToLatLon(state.rxGrid) || [37.5, -123.0]);
 
     // Shift DX longitude to nearest wrap relative to QTH so great-circle preview looks natural on Pacific view
     let rxLonAdj = rxLL[1];
     if (txLL[1] > 60 && rxLonAdj < -30) rxLonAdj += 360;
 
-    qthMarker = L.marker(txLL, {
-      draggable: true,
-      icon: makePinIcon(`QTH ${state.txGrid}`, 'qth-pin')
-    }).addTo(qthDxLayer);
+    const btnStyle = 'display:block;width:100%;text-align:left;background:#0f2038;color:#e6f1ff;border:1px solid rgba(244,63,94,0.4);border-radius:5px;padding:4px 8px;margin-top:4px;font-size:12px;cursor:pointer;';
 
-    dxMarker = L.marker([rxLL[0], rxLonAdj], {
-      draggable: true,
-      icon: makePinIcon(`DX ${state.rxGrid}`, 'dx-pin')
-    }).addTo(qthDxLayer);
+    if (state.showQTH) {
+      const qthLabel = state.txCallsign ? `QTH ${state.txCallsign}` : `QTH ${state.txGrid}`;
+      const qthPopup = `<div style="min-width:175px;font-size:12px;">
+        <strong>📍 ${qthLabel}</strong> (<code>${state.txGrid}</code>)
+        <button type="button" style="${btnStyle}" onclick="window.hfPulseClearQTH()">${msg.ctxClearQTH}</button>
+        ${state.showDX ? `<button type="button" style="${btnStyle}" onclick="window.hfPulseClearQTHDX()">${msg.ctxClearBoth}</button>` : ''}
+      </div>`;
+      qthMarker = L.marker(txLL, {
+        draggable: true,
+        icon: makePinIcon(qthLabel, 'qth-pin')
+      })
+        .bindTooltip(buildQTHTooltipHTML(txLL[0], txLL[1]), { direction: 'top', offset: [0, -10] })
+        .bindPopup(qthPopup)
+        .addTo(qthDxLayer);
 
-    qthMarker.on('dragend', () => {
-      const pos = qthMarker.getLatLng();
-      state.txGrid = latLonToGrid4(pos.lat, pos.lng);
-      qthMarker.setIcon(makePinIcon(`QTH ${state.txGrid}`, 'qth-pin'));
-      triggerVOACAPRefresh();
-      refreshConcentricZones();
-    });
+      qthMarker.on('contextmenu', (ev) => {
+        if (ev.originalEvent) {
+          ev.originalEvent.preventDefault();
+          ev.originalEvent.stopPropagation();
+        }
+        qthMarker.openPopup();
+      });
 
-    dxMarker.on('dragend', () => {
-      const pos = dxMarker.getLatLng();
-      state.rxGrid = latLonToGrid4(pos.lat, pos.lng);
-      dxMarker.setIcon(makePinIcon(`DX ${state.rxGrid}`, 'dx-pin'));
-      triggerVOACAPRefresh();
-    });
+      qthMarker.on('dragend', () => {
+        const pos = qthMarker.getLatLng();
+        state.txGrid = latLonToGrid4(pos.lat, pos.lng);
+        qthMarker.setIcon(makePinIcon(state.txCallsign ? `QTH ${state.txCallsign}` : `QTH ${state.txGrid}`, 'qth-pin'));
+        updateQTHTooltip();
+        triggerVOACAPRefresh();
+        refreshConcentricZones();
+      });
+    }
+
+    if (state.showDX) {
+      const dxLabel = state.rxCallsign ? `DX ${state.rxCallsign}` : `DX ${state.rxGrid}`;
+      const dxPopup = `<div style="min-width:175px;font-size:12px;">
+        <strong>🎯 ${dxLabel}</strong> (<code>${state.rxGrid}</code>)
+        <button type="button" style="${btnStyle}" onclick="window.hfPulseClearDX()">${msg.ctxClearDX}</button>
+        ${state.showQTH ? `<button type="button" style="${btnStyle}" onclick="window.hfPulseClearQTHDX()">${msg.ctxClearBoth}</button>` : ''}
+      </div>`;
+      dxMarker = L.marker([rxLL[0], rxLonAdj], {
+        draggable: true,
+        icon: makePinIcon(dxLabel, 'dx-pin')
+      })
+        .bindTooltip(`<strong>🎯 ${dxLabel}</strong> (${rxLL[0].toFixed(2)}, ${rxLL[1].toFixed(2)})`, { direction: 'top', offset: [0, -10] })
+        .bindPopup(dxPopup)
+        .addTo(qthDxLayer);
+
+      dxMarker.on('contextmenu', (ev) => {
+        if (ev.originalEvent) {
+          ev.originalEvent.preventDefault();
+          ev.originalEvent.stopPropagation();
+        }
+        dxMarker.openPopup();
+      });
+
+      dxMarker.on('dragend', () => {
+        const pos = dxMarker.getLatLng();
+        state.rxGrid = latLonToGrid4(pos.lat, pos.lng);
+        dxMarker.setIcon(makePinIcon(state.rxCallsign ? `DX ${state.rxCallsign}` : `DX ${state.rxGrid}`, 'dx-pin'));
+        dxMarker.setTooltipContent(`<strong>🎯 ${state.rxCallsign ? `DX ${state.rxCallsign}` : `DX ${state.rxGrid}`}</strong> (${pos.lat.toFixed(2)}, ${pos.lng.toFixed(2)})`);
+        triggerVOACAPRefresh();
+      });
+    }
   }
 
   function openDrawerWithHTMX(url) {
@@ -651,7 +1760,11 @@
       const rx = document.getElementById('rxGridInput');
       if (tx && tx.value.trim().length >= 4) state.txGrid = tx.value.trim().toUpperCase().slice(0, 6);
       if (rx && rx.value.trim().length >= 4) state.rxGrid = rx.value.trim().toUpperCase().slice(0, 6);
+      state.showQTH = true;
+      state.showDX = true;
+      state.showQTHDX = true;
       renderQTHDXPins();
+      refreshConcentricZones();
     });
   }
 
@@ -673,10 +1786,15 @@
   });
 
   const bandSel = document.getElementById('bandSelect');
-  if (bandSel) bandSel.addEventListener('change', (e) => { state.band = e.target.value; refreshMapData(); refreshConcentricZones(); });
+  if (bandSel) bandSel.addEventListener('change', (e) => { state.band = e.target.value; updateQTHTooltip(); refreshMapData(); refreshConcentricZones(); });
 
   const modeSel = document.getElementById('modeSelect');
-  if (modeSel) modeSel.addEventListener('change', (e) => { state.mode = e.target.value; refreshMapData(); });
+  if (modeSel) modeSel.addEventListener('change', (e) => { state.mode = e.target.value; updateQTHTooltip(); refreshMapData(); });
+
+  const pwrEl = document.getElementById('powerInput');
+  if (pwrEl) pwrEl.addEventListener('change', () => { updateQTHTooltip(); refreshConcentricZones(); });
+  const antEl = document.getElementById('antennaInput');
+  if (antEl) antEl.addEventListener('change', () => { updateQTHTooltip(); });
 
   ['layerLinks', 'layerHalos', 'layerNodes', 'layerLocal'].forEach((id) => {
     const el = document.getElementById(id);
@@ -686,6 +1804,8 @@
   if (zoneToggle) zoneToggle.addEventListener('change', refreshConcentricZones);
   const beaconToggle = document.getElementById('layerBeacons');
   if (beaconToggle) beaconToggle.addEventListener('change', loadReferenceStations);
+  const mobileToggle = document.getElementById('layerMobiles');
+  if (mobileToggle) mobileToggle.addEventListener('change', loadMobileStations);
   const termToggle = document.getElementById('layerTerminator');
   if (termToggle) termToggle.addEventListener('change', renderTerminator);
   const gridToggle = document.getElementById('layerGrid');
@@ -697,12 +1817,26 @@
       document.querySelectorAll('.dock-tab').forEach((t) => t.classList.remove('active'));
       document.querySelectorAll('.dock-panel').forEach((p) => p.classList.remove('active'));
       tab.classList.add('active');
-      const tabMap = { voacap: 'dockVoacap', websdr: 'dockWebsdr', solar: 'dockSolar' };
+      const tabMap = { voacap: 'dockVoacap', mobile: 'dockMobile', websdr: 'dockWebsdr', solar: 'dockSolar' };
       const targetId = tabMap[tab.dataset.tab] || 'dockVoacap';
       const panel = document.getElementById(targetId);
       if (panel) panel.classList.add('active');
       const dock = document.getElementById('workbenchDock');
       if (dock) dock.classList.remove('collapsed');
+      if (tab.dataset.tab === 'mobile') {
+        qthDxLayer.clearLayers();
+        zoneLayer.clearLayers();
+        renderMobileCoverageFromMeta();
+      } else {
+        mobileCoverageLayer.clearLayers();
+        if (tab.dataset.tab === 'voacap') {
+          renderQTHDXPins();
+          refreshConcentricZones();
+        } else {
+          qthDxLayer.clearLayers();
+          zoneLayer.clearLayers();
+        }
+      }
       setTimeout(() => map.invalidateSize(), 50);
     });
   });
@@ -723,9 +1857,206 @@
       const drawer = document.getElementById('detailDrawer');
       if (drawer) drawer.classList.add('open');
     }
+    if (ev.detail && ev.detail.target && ev.detail.target.id === 'dockVoacapBody') {
+      populateVoacapStationSelects();
+      updateQTHTooltip();
+    }
+    if (ev.detail && ev.detail.target && ev.detail.target.id === 'dockMobileBody') {
+      renderMobileStationList();
+      populateSimStationSelects();
+      renderMobileCoverageFromMeta();
+      if (state.pendingFocusFreq) {
+        state.pendingFocusFreq = false;
+        const freqEl = document.getElementById('mobFreqInput');
+        if (freqEl) {
+          freqEl.focus();
+          freqEl.select();
+        }
+      }
+    }
+  });
+
+  window.hfPulsePlaceMobileAt = function (lat, lon) {
+    map.closePopup();
+    const latStr = Number(lat).toFixed(4);
+    const lonStr = Number(lon).toFixed(4);
+    const mobileTab = document.querySelector('.dock-tab[data-tab="mobile"]');
+    if (mobileTab && !mobileTab.classList.contains('active')) {
+      mobileTab.click();
+    }
+    const latEl = document.getElementById('mobLatInput');
+    const lonEl = document.getElementById('mobLonInput');
+    const form = document.getElementById('mobileSimForm');
+    if (latEl && lonEl && form) {
+      latEl.value = latStr;
+      lonEl.value = lonStr;
+      form.requestSubmit();
+    } else if (window.htmx) {
+      window.htmx.ajax('GET', `/ui/components/mobile-sim?lat=${latStr}&lon=${lonStr}`, {
+        target: '#dockMobileBody',
+        swap: 'innerHTML'
+      });
+    }
+  };
+
+  window.hfPulseAddMobileAt = async function (lat, lon, speedKmh) {
+    map.closePopup();
+    const spd = Number(speedKmh) || 0;
+    const isFixed = spd <= 0;
+    const grid = latLonToGrid4(lat, lon);
+    const idx = (state.mobiles ? state.mobiles.length : 0) + 1;
+    const callsign = isFixed ? `FIX-${grid}-${idx}` : `MOB-${grid}-${idx}`;
+    const form = document.getElementById('mobileSimForm');
+    const fd = form ? new FormData(form) : null;
+    const payload = {
+      callsign: callsign,
+      name: isFixed ? `Fixed @ ${grid}` : `Mobile @ ${grid}`,
+      vehicle_type: isFixed ? 'fixed' : 'vehicle',
+      lat: Number(lat),
+      lon: Number(lon),
+      freq_khz: fd ? (Number(fd.get('freq_khz')) || 7074) : 7074,
+      power_w: fd ? (Number(fd.get('power_w')) || 50) : 50,
+      antenna: fd ? (String(fd.get('antenna') || (isFixed ? 'dipole' : 'whip'))) : (isFixed ? 'dipole' : 'whip'),
+      antenna_height_m: fd ? (Number(fd.get('antenna_height_m')) || (isFixed ? 10.0 : 2.5)) : (isFixed ? 10.0 : 2.5),
+      attenuation_db: fd ? (Number(fd.get('attenuation_db')) || (isFixed ? 1.0 : 3.0)) : (isFixed ? 1.0 : 3.0),
+      heading_deg: isFixed ? 0 : (fd ? (Number(fd.get('heading_deg')) || 90) : 90),
+      speed_kmh: spd,
+      mode: fd ? (String(fd.get('mode') || 'HFIP12')) : 'HFIP12'
+    };
+    try {
+      const res = await fetch('/v1/mobiles', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload)
+      });
+      if (res.ok) {
+        const created = await res.json();
+        await loadMobileStations();
+        const qs = new URLSearchParams({
+          callsign: created.callsign,
+          lat: String(created.lat),
+          lon: String(created.lon),
+          freq_khz: String(created.freq_khz),
+          power_w: String(created.power_w),
+          antenna: created.antenna,
+          antenna_height_m: String(created.antenna_height_m),
+          attenuation_db: String(created.attenuation_db),
+          heading_deg: String(created.heading_deg || 0),
+          speed_kmh: String(created.speed_kmh || 0),
+          mode: created.mode
+        }).toString();
+        window.hfPulseOpenMobileSim(qs);
+      }
+    } catch (_err) {
+      // Ignore transient errors
+    }
+  };
+
+  // Right-click anywhere on the map to open an action context menu (place station, add fixed/mobile, set 24h DX).
+  map.on('contextmenu', (ev) => {
+    if (ev.originalEvent) ev.originalEvent.preventDefault();
+    const normLon = ((ev.latlng.lng + 180) % 360 + 360) % 360 - 180;
+    const lat = Number(ev.latlng.lat.toFixed(4));
+    const lon = Number(normLon.toFixed(4));
+    const grid = latLonToGrid4(lat, lon);
+
+    const btnStyle = 'display:block;width:100%;text-align:left;background:#0f2038;color:#e6f1ff;border:1px solid rgba(82,160,235,0.3);border-radius:5px;padding:5px 8px;margin-top:4px;font-size:12px;cursor:pointer;';
+    const clearBtn = (state.showQTH || state.showDX)
+      ? `<button type="button" style="${btnStyle}border-color:rgba(244,63,94,0.45);color:#fda4af;" onclick="window.hfPulseClearQTHDX()">${msg.ctxClearBoth}</button>`
+      : '';
+    const menuHTML = `
+      <div style="min-width:220px;font-size:12px;">
+        <div style="font-weight:700;margin-bottom:4px;color:#38bdf8;">📍 ${grid} (${lat.toFixed(2)}, ${lon.toFixed(2)})</div>
+        <button type="button" style="${btnStyle}" onclick="window.hfPulsePlaceMobileAt(${lat}, ${lon})">${msg.ctxPlaceMobile}</button>
+        <button type="button" style="${btnStyle}" onclick="window.hfPulseAddMobileAt(${lat}, ${lon}, 0)">${msg.ctxAddFixed}</button>
+        <button type="button" style="${btnStyle}" onclick="window.hfPulseAddMobileAt(${lat}, ${lon}, 60)">${msg.ctxAddMobile}</button>
+        <button type="button" style="${btnStyle}" onclick="window.hfPulseSetDX('${grid}')">${msg.ctxSetDX}</button>
+        ${clearBtn}
+      </div>`;
+
+    L.popup({ closeButton: true, minWidth: 215 })
+      .setLatLng(ev.latlng)
+      .setContent(menuHTML)
+      .openOn(map);
   });
 
   map.on('zoomend', refreshMapData);
+
+  // Real-time reception quality readout at cursor position inside active coverage zones
+  map.on('mousemove', (ev) => {
+    const cov = state.activeCoverage;
+    const hud = document.getElementById('cursorQualityHud');
+    if (!cov || !hud) {
+      hideCursorQualityHud();
+      return;
+    }
+    const normLon = ((ev.latlng.lng + 180) % 360 + 360) % 360 - 180;
+    const { dist, az } = haversineKmAndBearing(cov.lat, cov.lon, ev.latlng.lat, normLon);
+    const maxR = Math.max(cov.twoHopKM || 0, cov.oneHopKM || 0, cov.groundKM || 0);
+    if (maxR <= 0 || dist > maxR * 1.05) {
+      hideCursorQualityHud();
+      return;
+    }
+
+    let zoneName = msg.zoneOut;
+    let tier = 'closed';
+    let snr = -30.0;
+    let cn = -28.0;
+    let field = -10.0;
+    let kbps = 0.0;
+
+    if (dist <= cov.groundKM) {
+      zoneName = msg.zoneGround;
+      const frac = dist / Math.max(1, cov.groundKM);
+      snr = Math.max(cov.snr1, 18.0 - frac * 16.0);
+      cn = snr + 3.0;
+      field = cov.field1 + (1.0 - frac) * 18.0;
+      kbps = cov.kbps1 > 0 ? cov.kbps1 * (1.2 - 0.2 * frac) : 0;
+      tier = classifySNRToTier(snr);
+    } else if (!cov.nvis && dist <= cov.skipKM) {
+      zoneName = msg.zoneSkip;
+      tier = 'closed';
+      snr = -28.0;
+      cn = -25.0;
+      field = cov.field1 - 24.0;
+      kbps = 0;
+    } else if (cov.oneHopKM > 0 && dist <= cov.oneHopKM) {
+      zoneName = msg.zone1Hop;
+      const inner = cov.nvis ? cov.groundKM : cov.skipKM;
+      const span = Math.max(100, cov.oneHopKM - inner);
+      const frac = Math.max(0, Math.min(1, (dist - inner) / span));
+      const taper = 2.0 - Math.abs(frac - 0.45) * 6.0;
+      snr = cov.snr1 + taper;
+      cn = cov.cn1 + taper;
+      field = cov.field1 + taper;
+      kbps = cov.kbps1 > 0 ? Math.max(0, cov.kbps1 * (1.0 + taper * 0.04)) : 0;
+      tier = classifySNRToTier(snr);
+    } else if (cov.twoHopKM > 0 && dist <= cov.twoHopKM) {
+      zoneName = msg.zone2Hop;
+      const span = Math.max(100, cov.twoHopKM - cov.oneHopKM);
+      const frac = Math.max(0, Math.min(1, (dist - cov.oneHopKM) / span));
+      const drop = 7.0 + frac * 6.0;
+      snr = cov.snr1 - drop;
+      cn = cov.cn1 - drop;
+      field = cov.field1 - drop;
+      kbps = cov.kbps1 > 0 && snr >= -12 ? Math.max(0, cov.kbps1 * Math.max(0.2, 0.55 - frac * 0.35)) : 0;
+      tier = classifySNRToTier(snr);
+    }
+
+    const rxDBm = field - 77.2 - 20 * Math.log10(Math.max(1.0, cov.freqMHz || 14.0));
+    const smeter = formatSMeterJS(rxDBm);
+    const col = TIER_COLORS[tier] || TIER_COLORS.closed;
+    const tText = tierLabel(tier);
+    const gridAtCursor = latLonToGrid4(ev.latlng.lat, normLon);
+
+    hud.innerHTML = `<span style="display:inline-block;background:${col};color:${tier === 'weak' || tier === 'closed' ? '#f8fafc' : '#022c14'};padding:1px 7px;border-radius:4px;font-weight:700;margin-right:8px;">${tText}</span>`
+      + `<strong>${cov.label}</strong> (${cov.band}) → <code>${gridAtCursor}</code> · <strong>${Math.round(dist)} km</strong> (Az ${Math.round(az)}°) · ${zoneName}`
+      + ` · S/N <strong>${snr.toFixed(1)} dB</strong> · C/N <strong>${cn.toFixed(1)} dB</strong> · E <strong>${field.toFixed(1)} dBµV/m</strong> · <strong>${smeter}</strong>`
+      + (kbps > 0 ? ` · HF-IP <strong>~${kbps.toFixed(1)} kbps</strong>` : '');
+    hud.style.display = 'block';
+  });
+
+  map.on('mouseout', hideCursorQualityHud);
 
   if (!isSnapshot && window.EventSource) {
     const es = new EventSource('/v1/events');
@@ -735,9 +2066,8 @@
   loadWorldBasemap();
   renderTerminator();
   renderMaidenheadGrid();
-  renderQTHDXPins();
-  refreshConcentricZones();
   loadReferenceStations();
+  loadMobileStations();
   refreshMapData();
   if (!isSnapshot) {
     setInterval(refreshMapData, 30000);

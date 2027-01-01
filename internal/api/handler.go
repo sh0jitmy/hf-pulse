@@ -25,6 +25,7 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -67,6 +68,8 @@ type Server struct {
 	mux              *http.ServeMux
 	stationsMu       sync.RWMutex
 	importedStations []domain.ReferenceStation
+	mobilesMu        sync.RWMutex
+	mobiles          map[string]domain.MobileStation
 }
 
 // NewServer constructs an HTTP API + Radar UI server.
@@ -85,11 +88,79 @@ func NewServer(deps Dependencies) *Server {
 	}
 
 	s := &Server{
-		deps: deps,
-		mux:  http.NewServeMux(),
+		deps:    deps,
+		mux:     http.NewServeMux(),
+		mobiles: defaultMobileStations(),
 	}
 	s.registerRoutes()
 	return s
+}
+
+func defaultMobileStations() map[string]domain.MobileStation {
+	now := time.Now().UTC()
+	return map[string]domain.MobileStation{
+		"sta-jp-hq": {
+			ID:             "sta-jp-hq",
+			Callsign:       "JA1HQ",
+			Name:           "Tokyo Fixed Station (東京固定局)",
+			VehicleType:    "fixed",
+			Grid:           "PM95",
+			Lat:            35.68,
+			Lon:            139.77,
+			TargetGrid:     "CM87",
+			FreqKHz:        14100,
+			PowerW:         100,
+			Antenna:        "yagi",
+			AntennaHeightM: 15.0,
+			AttenuationDB:  1.0,
+			Mode:           "HFIP24",
+			BandwidthHz:    domain.BandwidthForMode("HFIP24"),
+			HeadingDeg:     0,
+			SpeedKmh:       0,
+			Locked:         true,
+			UpdatedAt:      now,
+		},
+		"mob-jp-01": {
+			ID:             "mob-jp-01",
+			Callsign:       "JA1MOB/M",
+			Name:           "Kanto Mobile Unit (車載移動局)",
+			VehicleType:    "vehicle",
+			Grid:           "PM95",
+			Lat:            35.45,
+			Lon:            139.35,
+			TargetGrid:     "PM74",
+			FreqKHz:        7074,
+			PowerW:         50,
+			Antenna:        "whip",
+			AntennaHeightM: 2.5,
+			AttenuationDB:  3.0,
+			Mode:           "HFIP12",
+			BandwidthHz:    domain.BandwidthForMode("HFIP12"),
+			HeadingDeg:     245,
+			SpeedKmh:       60,
+			UpdatedAt:      now,
+		},
+		"mob-jp-02": {
+			ID:             "mob-jp-02",
+			Callsign:       "JA6MAR/MM",
+			Name:           "Kyushu Maritime Mobile (海上移動局)",
+			VehicleType:    "maritime",
+			Grid:           "PM52",
+			Lat:            32.75,
+			Lon:            129.87,
+			TargetGrid:     "PM95",
+			FreqKHz:        14100,
+			PowerW:         100,
+			Antenna:        "vertical",
+			AntennaHeightM: 6.0,
+			AttenuationDB:  1.5,
+			Mode:           "HFIP24",
+			BandwidthHz:    domain.BandwidthForMode("HFIP24"),
+			HeadingDeg:     90,
+			SpeedKmh:       22,
+			UpdatedAt:      now,
+		},
+	}
 }
 
 // Handler returns the root http.Handler with rate limiting and security headers.
@@ -104,8 +175,13 @@ func (s *Server) registerRoutes() {
 	s.mux.HandleFunc("GET /v1/map/nodes", s.handleMapNodes)
 	s.mux.HandleFunc("GET /v1/stations", s.handleStations)
 	s.mux.HandleFunc("POST /v1/stations/import", s.handleStationsImport)
+	s.mux.HandleFunc("GET /v1/mobiles", s.handleListMobiles)
+	s.mux.HandleFunc("POST /v1/mobiles", s.handleUpsertMobile)
+	s.mux.HandleFunc("DELETE /v1/mobiles/{id}", s.handleDeleteMobile)
 	s.mux.HandleFunc("GET /v1/predict", s.handlePredict)
 	s.mux.HandleFunc("GET /v1/predict/zones", s.handlePredictZones)
+	s.mux.HandleFunc("GET /v1/predict/coverage", s.handlePredictCoverage)
+	s.mux.HandleFunc("POST /v1/predict/advisor", s.handlePredictAdvisor)
 	s.mux.HandleFunc("GET /v1/status", s.handleStatus)
 	s.mux.HandleFunc("GET /v1/space-weather", s.handleSpaceWeather)
 	s.mux.HandleFunc("GET /v1/space-weather/history", s.handleSpaceWeatherHistory)
@@ -291,15 +367,18 @@ func (s *Server) handlePredict(w http.ResponseWriter, r *http.Request) {
 		bwHz = domain.BandwidthForMode(q.Get("mode"))
 	}
 	req := domain.PredictionRequest{
-		TXGrid:      q.Get("tx_grid"),
-		RXGrid:      q.Get("rx_grid"),
-		TXLat:       parseFloatDefault(q.Get("tx_lat"), 0),
-		TXLon:       parseFloatDefault(q.Get("tx_lon"), 0),
-		RXLat:       parseFloatDefault(q.Get("rx_lat"), 0),
-		RXLon:       parseFloatDefault(q.Get("rx_lon"), 0),
-		PowerW:      parseFloatDefault(q.Get("power_w"), 100),
-		Antenna:     q.Get("antenna"),
-		BandwidthHz: bwHz,
+		TXGrid:         q.Get("tx_grid"),
+		RXGrid:         q.Get("rx_grid"),
+		TXLat:          parseFloatDefault(q.Get("tx_lat"), 0),
+		TXLon:          parseFloatDefault(q.Get("tx_lon"), 0),
+		RXLat:          parseFloatDefault(q.Get("rx_lat"), 0),
+		RXLon:          parseFloatDefault(q.Get("rx_lon"), 0),
+		PowerW:         parseFloatDefault(q.Get("power_w"), 100),
+		Antenna:        q.Get("antenna"),
+		AntennaHeightM: parseFloatDefault(q.Get("antenna_height_m"), 0),
+		AttenuationDB:  parseFloatDefault(q.Get("attenuation_db"), 0),
+		BandwidthHz:    bwHz,
+		TargetFreqKHz:  parseFloatDefault(q.Get("freq_khz"), 0),
 	}
 	if ts := strings.TrimSpace(q.Get("time")); ts != "" {
 		parsed, err := time.Parse(time.RFC3339, ts)
@@ -342,6 +421,62 @@ func (s *Server) handlePredictZones(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+func (s *Server) handlePredictCoverage(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	bwHz := parseFloatDefault(q.Get("bandwidth_hz"), 0)
+	if bwHz <= 0 && q.Get("mode") != "" {
+		bwHz = domain.BandwidthForMode(q.Get("mode"))
+	}
+	req := domain.MobileCoverageRequest{
+		Grid:           strings.TrimSpace(q.Get("grid")),
+		Lat:            parseFloatDefault(q.Get("lat"), 0),
+		Lon:            parseFloatDefault(q.Get("lon"), 0),
+		FreqKHz:        parseFloatDefault(q.Get("freq_khz"), 7074),
+		PowerW:         parseFloatDefault(q.Get("power_w"), 50),
+		Antenna:        strings.TrimSpace(q.Get("antenna")),
+		AntennaHeightM: parseFloatDefault(q.Get("antenna_height_m"), 2.5),
+		AttenuationDB:  parseFloatDefault(q.Get("attenuation_db"), 0),
+		BandwidthHz:    bwHz,
+	}
+	if req.Grid == "" && req.Lat == 0 && req.Lon == 0 {
+		req.Grid = "PM95"
+	}
+	cov, meta, err := s.deps.Predict.MobileCoverage(r.Context(), req)
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"degraded":     meta.Degraded,
+		"generated_at": meta.GeneratedAt,
+		"source_ages":  meta.SourceAges,
+		"coverage":     cov,
+	})
+}
+
+func (s *Server) handlePredictAdvisor(w http.ResponseWriter, r *http.Request) {
+	r.Body = http.MaxBytesReader(w, r.Body, 1<<20)
+	var req struct {
+		From domain.MobileStation `json:"from"`
+		To   domain.MobileStation `json:"to"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid advisor payload"})
+		return
+	}
+	res, meta, err := s.deps.Predict.StationPairAdvisor(r.Context(), req.From, req.To)
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"degraded":     meta.Degraded,
+		"generated_at": meta.GeneratedAt,
+		"source_ages":  meta.SourceAges,
+		"advisor":      res,
+	})
+}
+
 func (s *Server) handleStatus(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
 	resp, err := s.deps.Status.Lookup(r.Context(), status.Query{
@@ -373,20 +508,135 @@ func (s *Server) handleSpaceWeatherHistory(w http.ResponseWriter, r *http.Reques
 	q := r.URL.Query()
 	days := parseIntDefault(q.Get("days"), 90)
 	forecastDays := parseIntDefault(q.Get("forecast_days"), 30)
+	algo := strings.TrimSpace(q.Get("algo"))
 
-	series, meta, err := s.deps.Predict.SolarHistoryAndForecast(r.Context(), days, forecastDays)
+	series, meta, err := s.deps.Predict.SolarHistoryAndForecastWithAlgo(r.Context(), days, forecastDays, algo)
 	if err != nil {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
-		"degraded":      meta.Degraded,
-		"generated_at":  meta.GeneratedAt,
-		"source_ages":   meta.SourceAges,
-		"model_version": series.ModelVersion,
-		"history":       series.History,
-		"forecast":      series.Forecast,
+		"degraded":        meta.Degraded,
+		"generated_at":    meta.GeneratedAt,
+		"source_ages":     meta.SourceAges,
+		"algorithm":       series.Algorithm,
+		"model_version":   series.ModelVersion,
+		"backtest_mae":    series.BacktestMAE,
+		"backtest_rmse":   series.BacktestRMSE,
+		"available_algos": series.AvailableAlgos,
+		"history":         series.History,
+		"forecast":        series.Forecast,
 	})
+}
+
+func (s *Server) handleListMobiles(w http.ResponseWriter, _ *http.Request) {
+	s.mobilesMu.RLock()
+	out := make([]domain.MobileStation, 0, len(s.mobiles))
+	for _, m := range s.mobiles {
+		out = append(out, m)
+	}
+	s.mobilesMu.RUnlock()
+	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
+	writeJSON(w, http.StatusOK, map[string]any{
+		"generated_at": time.Now().UTC(),
+		"count":        len(out),
+		"mobiles":      out,
+	})
+}
+
+func (s *Server) handleUpsertMobile(w http.ResponseWriter, r *http.Request) {
+	r.Body = http.MaxBytesReader(w, r.Body, 1<<20)
+	var m domain.MobileStation
+	if err := json.NewDecoder(r.Body).Decode(&m); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid mobile station json"})
+		return
+	}
+	m.Callsign = strings.ToUpper(strings.TrimSpace(m.Callsign))
+	if m.Callsign == "" {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "callsign is required"})
+		return
+	}
+	if strings.TrimSpace(m.ID) == "" {
+		s.mobilesMu.RLock()
+		for id, existing := range s.mobiles {
+			if strings.EqualFold(existing.Callsign, m.Callsign) {
+				m.ID = id
+				break
+			}
+		}
+		s.mobilesMu.RUnlock()
+		if m.ID == "" {
+			m.ID = "mob-" + strings.ToLower(strings.ReplaceAll(m.Callsign, "/", "-"))
+		}
+	}
+	if m.Grid != "" {
+		if lat, lon, err := domain.GridToLatLon(m.Grid); err == nil {
+			m.Lat = lat
+			m.Lon = lon
+			if norm, nerr := domain.NormalizeGrid(m.Grid); nerr == nil {
+				m.Grid = norm
+			}
+		}
+	} else if m.Lat != 0 || m.Lon != 0 {
+		m.Grid = domain.LatLonToGrid(m.Lat, m.Lon, domain.Grid6Length)
+	} else {
+		m.Grid = "PM95"
+		m.Lat, m.Lon = 35.65, 139.75
+	}
+	if m.TargetGrid == "" {
+		m.TargetGrid = "PM95"
+	}
+	if m.PowerW <= 0 {
+		m.PowerW = 50
+	}
+	if m.Antenna == "" {
+		m.Antenna = "whip"
+	}
+	if m.AntennaHeightM <= 0 {
+		m.AntennaHeightM = 2.5
+	}
+	if m.Mode == "" {
+		m.Mode = "HFIP12"
+	}
+	if m.BandwidthHz <= 0 {
+		m.BandwidthHz = domain.BandwidthForMode(m.Mode)
+	}
+	if m.SpeedKmh < 0 {
+		m.SpeedKmh = 0
+	}
+	for m.HeadingDeg < 0 {
+		m.HeadingDeg += 360
+	}
+	for m.HeadingDeg >= 360 {
+		m.HeadingDeg -= 360
+	}
+	if m.VehicleType == "" {
+		if m.SpeedKmh == 0 {
+			m.VehicleType = "fixed"
+		} else {
+			m.VehicleType = "vehicle"
+		}
+	}
+	m.UpdatedAt = time.Now().UTC()
+
+	s.mobilesMu.Lock()
+	s.mobiles[m.ID] = m
+	s.mobilesMu.Unlock()
+
+	writeJSON(w, http.StatusOK, m)
+}
+
+func (s *Server) handleDeleteMobile(w http.ResponseWriter, r *http.Request) {
+	id := strings.TrimSpace(r.PathValue("id"))
+	s.mobilesMu.Lock()
+	_, existed := s.mobiles[id]
+	delete(s.mobiles, id)
+	s.mobilesMu.Unlock()
+	if !existed {
+		writeJSON(w, http.StatusNotFound, map[string]string{"error": "mobile station not found"})
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"deleted": id})
 }
 
 func (s *Server) handleSpaceWeatherImport(w http.ResponseWriter, r *http.Request) {

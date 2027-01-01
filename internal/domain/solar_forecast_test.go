@@ -182,3 +182,101 @@ func TestBroadcastScheduleParsingAndOnAir(t *testing.T) {
 	assert.Equal(t, "JOZ-TEST", customParsed[0].Callsign)
 	assert.Equal(t, "QN23", customParsed[0].Grid)
 }
+
+func TestHFIPBandwidthsMobileParamsAndOptimalBand(t *testing.T) {
+	t.Parallel()
+
+	assert.InDelta(t, 6000.0, domain.BandwidthForMode("HFIP6"), 0.1)
+	assert.InDelta(t, 12000.0, domain.BandwidthForMode("HFIP12"), 0.1)
+	assert.InDelta(t, 24000.0, domain.BandwidthForMode("HFIP24"), 0.1)
+	assert.InDelta(t, 48000.0, domain.BandwidthForMode("HFIP48"), 0.1)
+
+	now := time.Date(2026, 6, 15, 2, 0, 0, 0, time.UTC)
+	sw := domain.SpaceWeather{SFI: 155, SSN: 110, KIndex: 2, ObservedAt: now, TTLSec: 1800}
+
+	resLowAtten, err := domain.EvaluatePropagation(domain.PredictionRequest{
+		TXGrid:         "PM95",
+		RXGrid:         "PM74",
+		PowerW:         50,
+		Antenna:        "whip",
+		AntennaHeightM: 2.5,
+		AttenuationDB:  1.0,
+		BandwidthHz:    domain.BandwidthForMode("HFIP12"),
+		TargetFreqKHz:  7074,
+		Time:           now,
+	}, sw, "test-v1", now)
+	require.NoError(t, err)
+	require.NotNil(t, resLowAtten.OptimalBand)
+	require.NotNil(t, resLowAtten.CustomFreqEval)
+	assert.InDelta(t, 12000.0, resLowAtten.BandwidthHz, 0.1)
+	assert.InDelta(t, 2.5, resLowAtten.AntennaHeightM, 0.1)
+
+	resHighAtten, err := domain.EvaluatePropagation(domain.PredictionRequest{
+		TXGrid:         "PM95",
+		RXGrid:         "PM74",
+		PowerW:         50,
+		Antenna:        "whip",
+		AntennaHeightM: 2.5,
+		AttenuationDB:  10.0,
+		BandwidthHz:    domain.BandwidthForMode("HFIP48"),
+		TargetFreqKHz:  7074,
+		Time:           now,
+	}, sw, "test-v1", now)
+	require.NoError(t, err)
+	assert.Less(t, resHighAtten.CustomFreqEval.SNR, resLowAtten.CustomFreqEval.SNR, "higher attenuation and wider 48kHz BW should lower SNR")
+
+	cov, err := domain.EvaluateMobileCoverage(domain.MobileCoverageRequest{
+		Lat:            35.65,
+		Lon:            139.75,
+		FreqKHz:        7074,
+		PowerW:         50,
+		Antenna:        "whip",
+		AntennaHeightM: 2.5,
+		AttenuationDB:  3.0,
+		BandwidthHz:    domain.BandwidthForMode("HFIP12"),
+		Time:           now,
+	}, sw, "test-v1", now)
+	require.NoError(t, err)
+	assert.Positive(t, cov.Zones.GroundWaveKM)
+	assert.Len(t, cov.RangeRecommendations, 3)
+	assert.NotEmpty(t, cov.BandCoverages)
+
+	adv, err := domain.EvaluateStationPairAdvisor(
+		domain.MobileStation{Callsign: "JA1MOB/M", Lat: 35.45, Lon: 139.35, FreqKHz: 7074, PowerW: 50, Antenna: "whip", AntennaHeightM: 2.5, AttenuationDB: 3.0, Mode: "HFIP12"},
+		domain.MobileStation{Callsign: "JA6MAR/MM", Lat: 32.75, Lon: 129.87, FreqKHz: 7074, PowerW: 100, Antenna: "vertical", AntennaHeightM: 6.0, AttenuationDB: 1.5, Mode: "HFIP12"},
+		sw, "test-v1", now,
+	)
+	require.NoError(t, err)
+	assert.Greater(t, adv.DistanceKM, 500.0)
+	assert.NotEmpty(t, adv.Forward.OptimalBand)
+	assert.NotEmpty(t, adv.Reverse.OptimalBand)
+	assert.Len(t, adv.PowerOptions, 6)
+	assert.Len(t, adv.AntennaOptions, 7)
+}
+
+func TestSolarForecastMLAlgorithmsAndBacktest(t *testing.T) {
+	t.Parallel()
+
+	hist := domain.BaselineSolarHistory(time.Time{})
+	algos := []string{
+		domain.SolarAlgoHoltBartels,
+		domain.SolarAlgoRidgeML,
+		domain.SolarAlgoKNNAnalog,
+		domain.SolarAlgoHarmonic11y,
+		domain.SolarAlgoEnsembleML,
+	}
+
+	for _, algo := range algos {
+		res := domain.ForecastSolarSeriesWithAlgo(hist, 30, algo)
+		assert.Equal(t, algo, res.Algorithm)
+		assert.NotEmpty(t, res.ModelVersion)
+		assert.Len(t, res.Forecast, 30)
+		assert.NotEmpty(t, res.AvailableAlgos)
+		assert.GreaterOrEqual(t, res.BacktestMAE, 0.0)
+		assert.GreaterOrEqual(t, res.BacktestRMSE, 0.0)
+		for _, pt := range res.Forecast {
+			assert.GreaterOrEqual(t, pt.SSN, 0.0)
+			assert.GreaterOrEqual(t, pt.SSNUpper, pt.SSN)
+		}
+	}
+}

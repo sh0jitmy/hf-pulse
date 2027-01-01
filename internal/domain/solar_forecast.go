@@ -53,11 +53,23 @@ type SolarForecastPoint struct {
 	SourceType SourceType `json:"source_type"`
 }
 
+// SolarAlgoInfo describes a selectable SSN/SFI time-series forecasting algorithm.
+type SolarAlgoInfo struct {
+	ID          string `json:"id"`
+	Name        string `json:"name"`
+	Category    string `json:"category"` // statistical, ml, physics, ensemble
+	Description string `json:"description"`
+}
+
 // SolarSeriesResult strictly separates historical observations (facts) from time-series forecasts (model).
 type SolarSeriesResult struct {
-	ModelVersion string               `json:"model_version"`
-	History      []SpaceWeather       `json:"history"`
-	Forecast     []SolarForecastPoint `json:"forecast"`
+	Algorithm      string               `json:"algorithm"`
+	ModelVersion   string               `json:"model_version"`
+	BacktestMAE    float64              `json:"backtest_mae"`
+	BacktestRMSE   float64              `json:"backtest_rmse"`
+	AvailableAlgos []SolarAlgoInfo      `json:"available_algos,omitempty"`
+	History        []SpaceWeather       `json:"history"`
+	Forecast       []SolarForecastPoint `json:"forecast"`
 }
 
 // EstimateSFIFromSSN is the inverse of EstimateSSNFromSFI (SFI = 60 + SSN / 1.1).
