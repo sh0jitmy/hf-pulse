@@ -32,6 +32,12 @@
         <button type="button" class="badge" style="cursor:pointer;background:#0ea5e9;color:#04101d;font-weight:700;border:none;padding:3px 8px;" onclick="window.hfPulseSwapSimStations && window.hfPulseSwapSimStations()">{{t .Lang "mobile_swap_dir"}}</button>
         <select id="simToStationSel" onchange="window.hfPulseSelectSimStation && window.hfPulseSelectSimStation('to', this.value)" aria-label="RX Partner Station"></select>
       </span>
+      <span id="topoModeBar" style="display:flex;gap:3px;align-items:center;flex-wrap:wrap;">
+        <span class="muted-note" style="font-size:11px;">{{t .Lang "topo_label"}}</span>
+        <button type="button" class="badge topo-mode-btn" data-topo-mode="1_to_1" onclick="window.hfPulseSetTopologyMode && window.hfPulseSetTopologyMode('1_to_1')" style="cursor:pointer;padding:2px 7px;">{{t .Lang "topo_1to1"}}</button>
+        <button type="button" class="badge topo-mode-btn" data-topo-mode="1_to_n" onclick="window.hfPulseSetTopologyMode && window.hfPulseSetTopologyMode('1_to_n')" style="cursor:pointer;padding:2px 7px;">{{t .Lang "topo_1ton"}}</button>
+        <button type="button" class="badge topo-mode-btn" data-topo-mode="n_to_1" onclick="window.hfPulseSetTopologyMode && window.hfPulseSetTopologyMode('n_to_1')" style="cursor:pointer;padding:2px 7px;">{{t .Lang "topo_nto1"}}</button>
+      </span>
       <span id="covViewModeBar" style="display:flex;gap:3px;align-items:center;flex-wrap:wrap;">
         <span class="muted-note" style="font-size:11px;">{{t .Lang "cov_mode_label"}}</span>
         <button type="button" class="badge cov-mode-btn" data-cov-mode="tx" onclick="window.hfPulseSetCoverageViewMode && window.hfPulseSetCoverageViewMode('tx')" style="cursor:pointer;padding:2px 7px;">{{t .Lang "cov_mode_tx"}}</button>
@@ -205,6 +211,8 @@
       </div>
       {{end}}
     </div>
+
+    <div id="multiLinkPanel" style="display:none;margin-bottom:6px;"></div>
 
     {{if .Advisor}}
     <div style="background:rgba(56,189,248,0.10);border:1px solid rgba(56,189,248,0.4);border-radius:8px;padding:8px 10px;margin-bottom:6px;font-size:12px;">
